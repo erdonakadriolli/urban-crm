@@ -1,0 +1,60 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from config import settings
+from database import get_db
+from models import User
+from schemas import LoginRequest, TokenResponse, UserCreate, UserResponse
+from services.auth_service import (
+    authenticate_user,
+    create_access_token,
+    get_current_user_required,
+    hash_password,
+)
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+@router.get("/config")
+def get_auth_config():
+    return {"auth_required": settings.AUTH_REQUIRED}
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = authenticate_user(db, payload.email, payload.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = create_access_token(user_id=user.id, role=user.role)
+    return TokenResponse(access_token=token, user=UserResponse.model_validate(user))
+
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(User.email.ilike(payload.email.strip())).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user account with this email already exists.",
+        )
+    user = User(
+        full_name=payload.full_name,
+        email=payload.email.lower().strip(),
+        hashed_password=hash_password(payload.password),
+        role="employee",
+        job_title=payload.job_title,
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.get("/me", response_model=UserResponse)
+def get_me(current_user: User = Depends(get_current_user_required)):
+    return current_user
