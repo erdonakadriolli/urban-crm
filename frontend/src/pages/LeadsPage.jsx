@@ -16,11 +16,13 @@ import {
 } from '../services/api'
 import useDebounce from '../hooks/useDebounce'
 import useMetaOptions from '../hooks/useMetaOptions'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDate } from '../utils/formatters'
 
 export default function LeadsPage() {
   const { options } = useMetaOptions()
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const [items, setItems] = useState([])
@@ -58,7 +60,7 @@ export default function LeadsPage() {
     Promise.all([
       businessesApi.list({ page_size: 200, sort_by: 'name', sort_order: 'asc' }),
       contactsApi.list({ page_size: 200, sort_by: 'first_name', sort_order: 'asc' }),
-      usersApi.list().catch(() => []),
+      isAdmin ? usersApi.list().catch(() => []) : Promise.resolve([]),
     ])
       .then(([bRes, cRes, uRes]) => {
         if (!active) return
@@ -70,7 +72,7 @@ export default function LeadsPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
     let active = true
@@ -246,14 +248,16 @@ export default function LeadsPage() {
           >
             <Pencil size={15} />
           </button>
-          <button
-            type="button"
-            className="btn-icon danger"
-            title="Delete lead"
-            onClick={() => setDeleteTarget(row)}
-          >
-            <Trash2 size={15} />
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn-icon danger"
+              title="Delete lead"
+              onClick={() => setDeleteTarget(row)}
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
         </div>
       ),
     },

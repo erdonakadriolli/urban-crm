@@ -25,6 +25,7 @@ import {
 import DashboardCard from '../components/DashboardCard'
 import StatusBadge from '../components/StatusBadge'
 import { activitiesApi, dashboardApi, extractApiError } from '../services/api'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDate, formatDateTime } from '../utils/formatters'
 
@@ -46,6 +47,7 @@ export default function DashboardPage() {
   const [error, setError] = useState('')
   const [completingId, setCompletingId] = useState(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const loadDashboard = useCallback(() => {
@@ -119,7 +121,11 @@ export default function DashboardPage() {
       <div className="page-header">
         <div className="page-header-info">
           <h1>CRM Overview</h1>
-          <p>Live snapshot of registered businesses, pipeline opportunities, and follow-up tasks.</p>
+          <p>
+            {isAdmin
+              ? 'Live snapshot of registered businesses, pipeline opportunities, and follow-up tasks.'
+              : 'Your assigned leads, activities, and related client accounts.'}
+          </p>
         </div>
         <div className="page-header-actions">
           <button type="button" className="btn btn-secondary" onClick={loadDashboard} disabled={loading}>

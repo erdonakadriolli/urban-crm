@@ -10,11 +10,13 @@ import BusinessFormModal from '../components/forms/BusinessFormModal'
 import { businessesApi, extractApiError } from '../services/api'
 import useDebounce from '../hooks/useDebounce'
 import useMetaOptions from '../hooks/useMetaOptions'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatDate } from '../utils/formatters'
 
 export default function BusinessesPage() {
   const { options, refresh: refreshMeta } = useMetaOptions()
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const [items, setItems] = useState([])
@@ -192,14 +194,16 @@ export default function BusinessesPage() {
           >
             <Pencil size={15} />
           </button>
-          <button
-            type="button"
-            className="btn-icon danger"
-            title="Delete business"
-            onClick={() => setDeleteTarget(row)}
-          >
-            <Trash2 size={15} />
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn-icon danger"
+              title="Delete business"
+              onClick={() => setDeleteTarget(row)}
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
         </div>
       ),
     },

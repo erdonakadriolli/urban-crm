@@ -27,6 +27,7 @@ import {
   usersApi,
 } from '../services/api'
 import useMetaOptions from '../hooks/useMetaOptions'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDate, formatDateTime } from '../utils/formatters'
 
@@ -34,6 +35,7 @@ export default function BusinessDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { options, refresh: refreshMeta } = useMetaOptions()
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const [business, setBusiness] = useState(null)
@@ -59,7 +61,7 @@ export default function BusinessDetailPage() {
     let active = true
     Promise.all([
       businessesApi.get(id),
-      usersApi.list().catch(() => []),
+      isAdmin ? usersApi.list().catch(() => []) : Promise.resolve([]),
     ])
       .then(([detail, userList]) => {
         if (!active) return
@@ -76,7 +78,7 @@ export default function BusinessDetailPage() {
     return () => {
       active = false
     }
-  }, [id, reloadTick])
+  }, [id, reloadTick, isAdmin])
 
   const handleUpdateBusiness = async (formData) => {
     setSaving(true)
@@ -203,10 +205,12 @@ export default function BusinessDetailPage() {
             <Pencil size={15} />
             Edit
           </button>
-          <button type="button" className="btn btn-danger" onClick={() => setDeleteOpen(true)}>
-            <Trash2 size={15} />
-            Delete
-          </button>
+          {isAdmin && (
+            <button type="button" className="btn btn-danger" onClick={() => setDeleteOpen(true)}>
+              <Trash2 size={15} />
+              Delete
+            </button>
+          )}
         </div>
       </div>
 

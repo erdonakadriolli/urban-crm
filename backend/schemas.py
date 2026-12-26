@@ -140,6 +140,31 @@ class RegisterRequest(BaseModel):
         return _strip_optional(v)
 
 
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    job_title: Optional[str] = Field(default=None, max_length=120)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def clean_name(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Full name cannot be empty.")
+        return stripped
+
+    @field_validator("job_title", mode="before")
+    @classmethod
+    def clean_job_title(cls, v: Optional[str]) -> Optional[str]:
+        return _strip_optional(v)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1)

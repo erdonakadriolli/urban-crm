@@ -1,7 +1,7 @@
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session, selectinload
 
-from models import Activity, Business, Contact, Lead
+from models import Activity, Business, Contact, Lead, User
 from schemas import (
     DashboardResponse,
     DashboardStats,
@@ -9,49 +9,74 @@ from schemas import (
     LEAD_STATUSES,
 )
 from services.activity_service import serialize_activity
+from services.auth_service import is_admin
 from services.business_service import _get_business_counts, _serialize_business
 from services.lead_service import _get_lead_activity_counts, serialize_lead
 
 
-def get_dashboard_data(db: Session) -> DashboardResponse:
-    total_businesses = db.query(func.count(Business.id)).scalar() or 0
-    total_contacts = db.query(func.count(Contact.id)).scalar() or 0
-    total_leads = db.query(func.count(Lead.id)).scalar() or 0
+def get_dashboard_data(db: Session, current_user: User) -> DashboardResponse:
+    admin_view = is_admin(current_user)
+
+    lead_base = db.query(Lead)
+    activity_base = db.query(Activity)
+
+    if not admin_view:
+        lead_base = lead_base.filter(Lead.assigned_user_id == current_user.id)
+        activity_base = activity_base.filter(Activity.assigned_user_id == current_user.id)
+
+        # Scope businesses and contacts to those linked to the employee's assigned leads or activities
+        lead_biz_ids = [r[0] for r in lead_base.with_entities(Lead.business_id).distinct().all() if r[0]]
+        act_biz_ids = [r[0] for r in activity_base.with_entities(Activity.business_id).distinct().all() if r[0]]
+        scoped_biz_ids = list(set(lead_biz_ids) | set(act_biz_ids))
+
+        lead_contact_ids = [r[0] for r in lead_base.with_entities(Lead.contact_id).distinct().all() if r[0]]
+        act_contact_ids = [r[0] for r in activity_base.with_entities(Activity.contact_id).distinct().all() if r[0]]
+        scoped_contact_ids = list(set(lead_contact_ids) | set(act_contact_ids))
+
+        business_base = db.query(Business).filter(Business.id.in_(scoped_biz_ids)) if scoped_biz_ids else db.query(Business).filter(False)
+        contact_base = db.query(Contact).filter(Contact.id.in_(scoped_contact_ids)) if scoped_contact_ids else db.query(Contact).filter(False)
+    else:
+        business_base = db.query(Business)
+        contact_base = db.query(Contact)
+
+    total_businesses = business_base.with_entities(func.count(Business.id)).scalar() or 0
+    total_contacts = contact_base.with_entities(func.count(Contact.id)).scalar() or 0
+    total_leads = lead_base.with_entities(func.count(Lead.id)).scalar() or 0
 
     active_leads = (
-        db.query(func.count(Lead.id))
-        .filter(Lead.status.notin_(["Won", "Lost"]))
+        lead_base.filter(Lead.status.notin_(["Won", "Lost"]))
+        .with_entities(func.count(Lead.id))
         .scalar()
         or 0
     )
     converted_leads = (
-        db.query(func.count(Lead.id))
-        .filter(Lead.status == "Won")
+        lead_base.filter(Lead.status == "Won")
+        .with_entities(func.count(Lead.id))
         .scalar()
         or 0
     )
     pending_activities = (
-        db.query(func.count(Activity.id))
-        .filter(Activity.status == "Pending")
+        activity_base.filter(Activity.status == "Pending")
+        .with_entities(func.count(Activity.id))
         .scalar()
         or 0
     )
     total_pipeline_value = float(
-        db.query(func.coalesce(func.sum(Lead.estimated_value), 0))
-        .filter(Lead.status.notin_(["Lost"]))
+        lead_base.filter(Lead.status.notin_(["Lost"]))
+        .with_entities(func.coalesce(func.sum(Lead.estimated_value), 0))
         .scalar()
         or 0
     )
     won_value = float(
-        db.query(func.coalesce(func.sum(Lead.estimated_value), 0))
-        .filter(Lead.status == "Won")
+        lead_base.filter(Lead.status == "Won")
+        .with_entities(func.coalesce(func.sum(Lead.estimated_value), 0))
         .scalar()
         or 0
     )
 
     # Lead status distribution (preserve pipeline order)
     lead_status_rows = (
-        db.query(
+        lead_base.with_entities(
             Lead.status,
             func.count(Lead.id),
             func.coalesce(func.sum(Lead.estimated_value), 0),
@@ -71,7 +96,7 @@ def get_dashboard_data(db: Session) -> DashboardResponse:
 
     # Business sector distribution
     sector_rows = (
-        db.query(Business.sector, func.count(Business.id))
+        business_base.with_entities(Business.sector, func.count(Business.id))
         .group_by(Business.sector)
         .order_by(desc(func.count(Business.id)))
         .all()
@@ -83,8 +108,7 @@ def get_dashboard_data(db: Session) -> DashboardResponse:
 
     # Recent businesses
     recent_biz_rows = (
-        db.query(Business)
-        .order_by(desc(Business.created_at), desc(Business.id))
+        business_base.order_by(desc(Business.created_at), desc(Business.id))
         .limit(5)
         .all()
     )
@@ -96,8 +120,7 @@ def get_dashboard_data(db: Session) -> DashboardResponse:
 
     # Recent leads
     recent_lead_rows = (
-        db.query(Lead)
-        .options(
+        lead_base.options(
             selectinload(Lead.business),
             selectinload(Lead.contact),
             selectinload(Lead.assigned_user),
@@ -114,8 +137,7 @@ def get_dashboard_data(db: Session) -> DashboardResponse:
 
     # Upcoming pending activities
     upcoming_rows = (
-        db.query(Activity)
-        .options(
+        activity_base.options(
             selectinload(Activity.business),
             selectinload(Activity.contact),
             selectinload(Activity.lead),

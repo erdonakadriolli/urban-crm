@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Business
+from models import Business, User
 from schemas import (
     ACTIVITY_STATUSES,
     ACTIVITY_TYPES,
@@ -16,13 +16,13 @@ from schemas import (
     MetadataOptionsResponse,
     USER_ROLES,
 )
-from services.auth_service import get_current_user_optional
+from services.auth_service import get_current_user_required
 from services.dashboard_service import get_dashboard_data
 
 router = APIRouter(
     prefix="/api",
     tags=["Dashboard & Metadata"],
-    dependencies=[Depends(get_current_user_optional)],
+    dependencies=[Depends(get_current_user_required)],
 )
 
 DEFAULT_SECTORS = [
@@ -55,8 +55,11 @@ DEFAULT_MUNICIPALITIES = [
 
 
 @router.get("/dashboard", response_model=DashboardResponse)
-def dashboard_overview(db: Session = Depends(get_db)):
-    return get_dashboard_data(db)
+def dashboard_overview(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
+    return get_dashboard_data(db, current_user)
 
 
 @router.get("/meta/options", response_model=MetadataOptionsResponse)

@@ -17,11 +17,13 @@ import {
 } from '../services/api'
 import useDebounce from '../hooks/useDebounce'
 import useMetaOptions from '../hooks/useMetaOptions'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatDateTime } from '../utils/formatters'
 
 export default function ActivitiesPage() {
   const { options } = useMetaOptions()
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const [items, setItems] = useState([])
@@ -60,7 +62,7 @@ export default function ActivitiesPage() {
       businessesApi.list({ page_size: 200, sort_by: 'name', sort_order: 'asc' }),
       contactsApi.list({ page_size: 200, sort_by: 'first_name', sort_order: 'asc' }),
       leadsApi.list({ page_size: 200, sort_by: 'title', sort_order: 'asc' }),
-      usersApi.list().catch(() => []),
+      isAdmin ? usersApi.list().catch(() => []) : Promise.resolve([]),
     ])
       .then(([bRes, cRes, lRes, uRes]) => {
         if (!active) return
@@ -73,7 +75,7 @@ export default function ActivitiesPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
     let active = true

@@ -68,6 +68,11 @@ export function AuthProvider({ children }) {
     return res.user
   }, [])
 
+  const updateCurrentUser = useCallback((updatedUser) => {
+    tokenStorage.setUser(updatedUser)
+    setUser(updatedUser)
+  }, [])
+
   return (
     <AuthContext.Provider
       value={{
@@ -79,6 +84,7 @@ export function AuthProvider({ children }) {
         initializing,
         login,
         logout,
+        updateCurrentUser,
       }}
     >
       {children}

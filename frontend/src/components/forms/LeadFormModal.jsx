@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import Modal from '../Modal'
 import FormInput from '../FormInput'
+import { useAuth } from '../../context/AuthContext'
 
 function getInitialLeadForm(lead, defaultBusinessId, defaultContactId) {
   if (lead) {
@@ -43,6 +44,7 @@ function LeadFormInner({
   options,
   saving,
 }) {
+  const { isAdmin } = useAuth()
   const [form, setForm] = useState(() => getInitialLeadForm(lead, defaultBusinessId, defaultContactId))
   const [errors, setErrors] = useState({})
 
@@ -81,14 +83,17 @@ function LeadFormInner({
   const handleSubmit = (e) => {
     e.preventDefault()
     if (!validate()) return
-    onSubmit({
+    const payload = {
       ...form,
       business_id: Number(form.business_id),
       contact_id: form.contact_id ? Number(form.contact_id) : null,
-      assigned_user_id: form.assigned_user_id ? Number(form.assigned_user_id) : null,
       estimated_value: form.estimated_value === '' ? 0 : Number(form.estimated_value),
       next_follow_up_date: form.next_follow_up_date || null,
-    })
+    }
+    if (isAdmin) {
+      payload.assigned_user_id = form.assigned_user_id ? Number(form.assigned_user_id) : null
+    }
+    onSubmit(payload)
   }
 
   return (
@@ -117,7 +122,9 @@ function LeadFormInner({
           <FormInput label="Lead Status" name="status" type="select" value={form.status} onChange={handleChange} options={options?.lead_statuses?.length ? options.lead_statuses : ['New', 'Contacted', 'Qualified', 'Proposal Sent', 'Negotiation', 'Won', 'Lost']} />
           <FormInput label="Priority" name="priority" type="select" value={form.priority} onChange={handleChange} options={options?.lead_priorities?.length ? options.lead_priorities : ['Low', 'Medium', 'High', 'Urgent']} />
           <FormInput label="Estimated Value (USD)" name="estimated_value" type="number" min="0" step="100" value={form.estimated_value} onChange={handleChange} error={errors.estimated_value} />
-          <FormInput label="Assigned Employee" name="assigned_user_id" type="select" value={form.assigned_user_id} onChange={handleChange} options={users.map((u) => ({ value: String(u.id), label: u.full_name }))} emptyOptionLabel="Unassigned" />
+          {isAdmin && (
+            <FormInput label="Assigned Employee" name="assigned_user_id" type="select" value={form.assigned_user_id} onChange={handleChange} options={users.map((u) => ({ value: String(u.id), label: u.full_name }))} emptyOptionLabel="Unassigned" />
+          )}
           <FormInput label="Next Follow-up Date" name="next_follow_up_date" type="date" value={form.next_follow_up_date} onChange={handleChange} />
           <FormInput label="Description" name="description" type="textarea" value={form.description} onChange={handleChange} placeholder="Scope, client goals, and opportunity context..." fullWidth />
         </div>

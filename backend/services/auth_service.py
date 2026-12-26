@@ -109,10 +109,14 @@ def get_current_user_optional(
     return None
 
 
+def is_admin(user: Optional[User]) -> bool:
+    return bool(user and user.role == "admin")
+
+
 def require_admin(
     current_user: User = Depends(get_current_user_required),
 ) -> User:
-    if current_user.role != "admin":
+    if not is_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges are required to perform this action.",

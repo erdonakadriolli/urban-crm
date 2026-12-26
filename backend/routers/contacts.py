@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from database import get_db
+from models import User
 from schemas import (
     BusinessSummary,
     ContactCreate,
@@ -13,7 +14,7 @@ from schemas import (
     PaginatedResponse,
 )
 from services.activity_service import serialize_activity
-from services.auth_service import get_current_user_optional
+from services.auth_service import get_current_user_required, is_admin, require_admin
 from services.contact_service import (
     create_contact,
     delete_contact,
@@ -26,7 +27,7 @@ from services.lead_service import serialize_lead
 router = APIRouter(
     prefix="/api/contacts",
     tags=["Contacts"],
-    dependencies=[Depends(get_current_user_optional)],
+    dependencies=[Depends(get_current_user_required)],
 )
 
 
@@ -54,10 +55,25 @@ def get_contacts(
 
 
 @router.get("/{contact_id}", response_model=ContactDetailResponse)
-def get_contact(contact_id: int, db: Session = Depends(get_db)):
+def get_contact(
+    contact_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
     contact = get_contact_detail(db, contact_id)
-    leads_sorted = sorted(contact.leads, key=lambda l: l.created_at, reverse=True)
-    activities_sorted = sorted(contact.activities, key=lambda a: a.created_at, reverse=True)
+    admin_view = is_admin(current_user)
+    leads_filtered = (
+        contact.leads
+        if admin_view
+        else [l for l in contact.leads if l.assigned_user_id == current_user.id]
+    )
+    activities_filtered = (
+        contact.activities
+        if admin_view
+        else [a for a in contact.activities if a.assigned_user_id == current_user.id]
+    )
+    leads_sorted = sorted(leads_filtered, key=lambda l: l.created_at, reverse=True)
+    activities_sorted = sorted(activities_filtered, key=lambda a: a.created_at, reverse=True)
 
     return ContactDetailResponse(
         id=contact.id,
@@ -91,6 +107,10 @@ def edit_contact(contact_id: int, payload: ContactUpdate, db: Session = Depends(
 
 
 @router.delete("/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_contact(contact_id: int, db: Session = Depends(get_db)):
+def remove_contact(
+    contact_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
     delete_contact(db, contact_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

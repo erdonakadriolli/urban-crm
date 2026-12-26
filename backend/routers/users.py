@@ -6,15 +6,12 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User
 from schemas import UserCreate, UserResponse, UserSummary, UserUpdate
-from services.auth_service import (
-    get_current_user_required,
-    hash_password,
-    require_admin,
-)
+from services.auth_service import hash_password, require_admin
 
 router = APIRouter(
     prefix="/api/users",
     tags=["Users"],
+    dependencies=[Depends(require_admin)],
 )
 
 
@@ -22,9 +19,9 @@ router = APIRouter(
 def list_users(
     active_only: bool = False,
     db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user_required),
+    _admin: User = Depends(require_admin),
 ):
-    """Return team directory for lead/activity assignment (authenticated users)."""
+    """Admin-only user summary list for lead/activity assignment."""
     query = db.query(User)
     if active_only:
         query = query.filter(User.is_active.is_(True))

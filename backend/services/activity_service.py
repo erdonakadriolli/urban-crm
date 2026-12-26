@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, or_
 from sqlalchemy.orm import Session, selectinload
 
 from models import Activity, Business, Contact, Lead, User
+from services.auth_service import is_admin
 from schemas import (
     ActivityCreate,
     ActivityResponse,
@@ -45,6 +46,7 @@ def _validate_references(
     contact_id: Optional[int],
     lead_id: Optional[int],
     assigned_user_id: Optional[int],
+    current_user: Optional[User] = None,
 ) -> Optional[int]:
     resolved_business_id = business_id
 
@@ -54,6 +56,11 @@ def _validate_references(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Related lead with ID {lead_id} does not exist.",
+            )
+        if current_user and not is_admin(current_user) and lead.assigned_user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Related lead with ID {lead_id} was not found.",
             )
         if resolved_business_id is None:
             resolved_business_id = lead.business_id
@@ -109,6 +116,7 @@ SORT_COLUMNS = {
 
 def list_activities(
     db: Session,
+    current_user: User,
     search: Optional[str] = None,
     activity_type: Optional[str] = None,
     status_filter: Optional[str] = None,
@@ -127,6 +135,9 @@ def list_activities(
         selectinload(Activity.lead),
         selectinload(Activity.assigned_user),
     )
+
+    if not is_admin(current_user):
+        query = query.filter(Activity.assigned_user_id == current_user.id)
 
     if search and search.strip():
         pattern = f"%{search.strip()}%"
@@ -171,7 +182,7 @@ def list_activities(
     }
 
 
-def get_activity_or_404(db: Session, activity_id: int) -> Activity:
+def get_activity_or_404(db: Session, activity_id: int, current_user: Optional[User] = None) -> Activity:
     activity = (
         db.query(Activity)
         .options(
@@ -183,7 +194,7 @@ def get_activity_or_404(db: Session, activity_id: int) -> Activity:
         .filter(Activity.id == activity_id)
         .first()
     )
-    if not activity:
+    if not activity or (current_user and not is_admin(current_user) and activity.assigned_user_id != current_user.id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Activity with ID {activity_id} was not found.",
@@ -191,27 +202,45 @@ def get_activity_or_404(db: Session, activity_id: int) -> Activity:
     return activity
 
 
-def create_activity(db: Session, payload: ActivityCreate) -> ActivityResponse:
+def create_activity(db: Session, payload: ActivityCreate, current_user: User) -> ActivityResponse:
     data = payload.model_dump()
+    if not is_admin(current_user):
+        requested_owner = data.get("assigned_user_id")
+        if requested_owner is not None and requested_owner != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Employees cannot assign activities to other users.",
+            )
+        data["assigned_user_id"] = current_user.id
+
     resolved_business_id = _validate_references(
         db,
         data.get("business_id"),
         data.get("contact_id"),
         data.get("lead_id"),
         data.get("assigned_user_id"),
+        current_user=current_user,
     )
     data["business_id"] = resolved_business_id
 
     activity = Activity(**data)
     db.add(activity)
     db.commit()
-    activity = get_activity_or_404(db, activity.id)
+    activity = get_activity_or_404(db, activity.id, current_user)
     return serialize_activity(activity)
 
 
-def update_activity(db: Session, activity_id: int, payload: ActivityUpdate) -> ActivityResponse:
-    activity = get_activity_or_404(db, activity_id)
+def update_activity(db: Session, activity_id: int, payload: ActivityUpdate, current_user: User) -> ActivityResponse:
+    activity = get_activity_or_404(db, activity_id, current_user)
     update_data = payload.model_dump(exclude_unset=True)
+
+    if not is_admin(current_user) and "assigned_user_id" in update_data:
+        requested_owner = update_data["assigned_user_id"]
+        if requested_owner != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Employees cannot reassign activities to other users.",
+            )
 
     target_business_id = update_data["business_id"] if "business_id" in update_data else activity.business_id
     target_contact_id = update_data["contact_id"] if "contact_id" in update_data else activity.contact_id
@@ -223,7 +252,7 @@ def update_activity(db: Session, activity_id: int, payload: ActivityUpdate) -> A
     )
 
     resolved_business_id = _validate_references(
-        db, target_business_id, target_contact_id, target_lead_id, target_user_id
+        db, target_business_id, target_contact_id, target_lead_id, target_user_id, current_user=current_user
     )
     if "business_id" in update_data or "lead_id" in update_data or "contact_id" in update_data:
         update_data["business_id"] = resolved_business_id
@@ -232,11 +261,11 @@ def update_activity(db: Session, activity_id: int, payload: ActivityUpdate) -> A
         setattr(activity, key, value)
 
     db.commit()
-    activity = get_activity_or_404(db, activity_id)
+    activity = get_activity_or_404(db, activity_id, current_user)
     return serialize_activity(activity)
 
 
-def delete_activity(db: Session, activity_id: int) -> None:
-    activity = get_activity_or_404(db, activity_id)
+def delete_activity(db: Session, activity_id: int, current_user: User) -> None:
+    activity = get_activity_or_404(db, activity_id, current_user)
     db.delete(activity)
     db.commit()

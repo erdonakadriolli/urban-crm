@@ -13,6 +13,7 @@ import {
   usersApi,
 } from '../services/api'
 import useMetaOptions from '../hooks/useMetaOptions'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDate, formatDateTime } from '../utils/formatters'
 
@@ -20,6 +21,7 @@ export default function ContactDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { options } = useMetaOptions()
+  const { isAdmin } = useAuth()
   const toast = useToast()
 
   const [contact, setContact] = useState(null)
@@ -43,7 +45,7 @@ export default function ContactDetailPage() {
     Promise.all([
       contactsApi.get(id),
       businessesApi.list({ page_size: 200, sort_by: 'name', sort_order: 'asc' }),
-      usersApi.list().catch(() => []),
+      isAdmin ? usersApi.list().catch(() => []) : Promise.resolve([]),
     ])
       .then(([detail, bizRes, userList]) => {
         if (!active) return
@@ -61,7 +63,7 @@ export default function ContactDetailPage() {
     return () => {
       active = false
     }
-  }, [id, reloadTick])
+  }, [id, reloadTick, isAdmin])
 
   const handleUpdate = async (payload) => {
     setSaving(true)
@@ -153,10 +155,12 @@ export default function ContactDetailPage() {
             <Pencil size={15} />
             Edit
           </button>
-          <button type="button" className="btn btn-danger" onClick={() => setDeleteOpen(true)}>
-            <Trash2 size={15} />
-            Delete
-          </button>
+          {isAdmin && (
+            <button type="button" className="btn btn-danger" onClick={() => setDeleteOpen(true)}>
+              <Trash2 size={15} />
+              Delete
+            </button>
+          )}
         </div>
       </div>
 

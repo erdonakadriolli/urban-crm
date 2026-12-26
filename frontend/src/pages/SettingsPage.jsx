@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Plus, Trash2, CheckCircle2, AlertCircle, Shield, Layers, Database } from 'lucide-react'
+import {
+  Plus,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  Shield,
+  Layers,
+  Database,
+  UserCircle,
+  KeyRound,
+} from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
 import Modal from '../components/Modal'
 import FormInput from '../components/FormInput'
 import ConfirmationDialog from '../components/ConfirmationDialog'
-import { extractApiError, healthApi, usersApi } from '../services/api'
+import { authApi, extractApiError, healthApi, usersApi } from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { formatDate, validateEmail } from '../utils/formatters'
@@ -19,12 +29,30 @@ const FUTURE_MODULES = [
 ]
 
 export default function SettingsPage() {
-  const { authRequired, registrationEnabled, isAdmin, user: currentUser } = useAuth()
+  const { authRequired, registrationEnabled, isAdmin, user: currentUser, updateCurrentUser } = useAuth()
   const toast = useToast()
 
+  // Own profile state
+  const [profileForm, setProfileForm] = useState({
+    full_name: currentUser?.full_name || '',
+    job_title: currentUser?.job_title || '',
+  })
+  const [profileSaving, setProfileSaving] = useState(false)
+
+  // Own password state
+  const [pwForm, setPwForm] = useState({
+    current_password: '',
+    new_password: '',
+    confirm_password: '',
+  })
+  const [pwError, setPwError] = useState('')
+  const [pwSaving, setPwSaving] = useState(false)
+
+  // Admin state
   const [health, setHealth] = useState(null)
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
+  const [reloadTick, setReloadTick] = useState(0)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState({
@@ -39,20 +67,16 @@ export default function SettingsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
 
-  const [reloadTick, setReloadTick] = useState(0)
-
   const loadSettings = useCallback(() => {
     setReloadTick((t) => t + 1)
   }, [])
 
   useEffect(() => {
+    if (!isAdmin) return undefined
     let active = true
-    const usersPromise = isAdmin
-      ? usersApi.listAdmin().catch(() => [])
-      : Promise.resolve([])
     Promise.all([
       healthApi.check().catch((err) => ({ status: 'offline', database: 'disconnected', detail: extractApiError(err) })),
-      usersPromise,
+      usersApi.listAdmin().catch(() => []),
     ])
       .then(([hRes, uRes]) => {
         if (!active) return
@@ -66,6 +90,57 @@ export default function SettingsPage() {
       active = false
     }
   }, [reloadTick, isAdmin])
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault()
+    if (!profileForm.full_name.trim() || profileForm.full_name.trim().length < 2) {
+      toast.error('Full name must be at least 2 characters.')
+      return
+    }
+    setProfileSaving(true)
+    try {
+      const updated = await authApi.updateMe({
+        full_name: profileForm.full_name.trim(),
+        job_title: profileForm.job_title.trim() || null,
+      })
+      updateCurrentUser(updated)
+      toast.success('Profile updated successfully.')
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not update profile.'))
+    } finally {
+      setProfileSaving(false)
+    }
+  }
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault()
+    setPwError('')
+    if (!pwForm.current_password) {
+      setPwError('Current password is required.')
+      return
+    }
+    if (!pwForm.new_password || pwForm.new_password.length < 8) {
+      setPwError('New password must be at least 8 characters.')
+      return
+    }
+    if (pwForm.new_password !== pwForm.confirm_password) {
+      setPwError('New password and confirmation do not match.')
+      return
+    }
+    setPwSaving(true)
+    try {
+      await authApi.changePassword({
+        current_password: pwForm.current_password,
+        new_password: pwForm.new_password,
+      })
+      setPwForm({ current_password: '', new_password: '', confirm_password: '' })
+      toast.success('Password changed successfully.')
+    } catch (err) {
+      setPwError(extractApiError(err, 'Could not change password.'))
+    } finally {
+      setPwSaving(false)
+    }
+  }
 
   const handleChange = (e) => {
     const { name, value } = e.target
@@ -96,6 +171,28 @@ export default function SettingsPage() {
     }
   }
 
+  const handleRoleChange = async (targetUser, newRole) => {
+    try {
+      await usersApi.update(targetUser.id, { role: newRole })
+      toast.success(`Updated role for "${targetUser.full_name}" to ${newRole}.`)
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not change user role.'))
+    }
+  }
+
+  const handleToggleActive = async (targetUser) => {
+    try {
+      await usersApi.update(targetUser.id, { is_active: !targetUser.is_active })
+      toast.success(
+        `${targetUser.is_active ? 'Deactivated' : 'Activated'} "${targetUser.full_name}".`
+      )
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not update account status.'))
+    }
+  }
+
   const handleDeleteUser = async () => {
     if (!deleteTarget) return
     setDeleting(true)
@@ -118,252 +215,338 @@ export default function SettingsPage() {
       <div className="page-header">
         <div className="page-header-info">
           <h1>Settings</h1>
-          <p>System health, team member accounts, security configuration, and module roadmap.</p>
+          <p>
+            {isAdmin
+              ? 'Manage your profile, system health, security configuration, and team accounts.'
+              : 'Manage your personal profile and account password.'}
+          </p>
         </div>
       </div>
 
+      {/* Personal Profile & Password (available to all authenticated users) */}
       <div className="dashboard-charts-grid">
         <div className="card">
           <div className="card-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Database size={17} color="#4f46e5" />
-              <div className="card-title">System & Database Status</div>
+              <UserCircle size={17} color="#4f46e5" />
+              <div className="card-title">My Profile</div>
             </div>
-            {health && (
-              <span className={`badge ${isHealthy ? 'badge-green' : 'badge-red'}`}>
-                {isHealthy ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-                {isHealthy ? 'Connected' : 'Unavailable'}
-              </span>
-            )}
+            <StatusBadge value={currentUser?.role} dot={false} />
           </div>
           <div className="card-body">
-            <div className="info-list">
-              <div className="info-row">
-                <span className="info-label">Backend API</span>
-                <span className="info-value">FastAPI REST API (`/docs` for Swagger UI)</span>
+            <form onSubmit={handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <FormInput
+                label="Email Address"
+                name="profile_email"
+                type="email"
+                value={currentUser?.email || ''}
+                onChange={() => {}}
+                disabled
+              />
+              <FormInput
+                label="Full Name"
+                name="profile_full_name"
+                value={profileForm.full_name}
+                onChange={(e) => setProfileForm((p) => ({ ...p, full_name: e.target.value }))}
+                required
+              />
+              <FormInput
+                label="Job Title"
+                name="profile_job_title"
+                value={profileForm.job_title}
+                onChange={(e) => setProfileForm((p) => ({ ...p, job_title: e.target.value }))}
+                placeholder="e.g. Client Relations Specialist"
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={profileSaving}>
+                  {profileSaving ? 'Saving...' : 'Save Profile'}
+                </button>
               </div>
-              <div className="info-row">
-                <span className="info-label">Database Connection</span>
-                <span className="info-value">
-                  {loading ? 'Checking...' : health?.database === 'connected' ? 'PostgreSQL / SQLAlchemy connected' : health?.detail || 'Disconnected'}
-                </span>
-              </div>
-              <div className="info-row">
-                <span className="info-label">API Version</span>
-                <span className="info-value">Urban CRM MVP v1.0.0</span>
-              </div>
-            </div>
+            </form>
           </div>
         </div>
 
         <div className="card">
           <div className="card-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Shield size={17} color="#4f46e5" />
-              <div className="card-title">Authentication Architecture</div>
+              <KeyRound size={17} color="#4f46e5" />
+              <div className="card-title">Change Password</div>
             </div>
           </div>
           <div className="card-body">
-            <div className="info-list">
-              <div className="info-row">
-                <span className="info-label">Enforcement Mode</span>
-                <span className="info-value">
-                  {authRequired ? 'JWT Required (AUTH_REQUIRED=true)' : 'Open Dev Mode (AUTH_REQUIRED=false)'}
-                </span>
+            {pwError && (
+              <div className="alert-banner error" style={{ marginBottom: 12 }}>
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{pwError}</span>
               </div>
-              <div className="info-row">
-                <span className="info-label">Public Registration</span>
-                <span className="info-value">
-                  {registrationEnabled ? 'Enabled (default role: employee)' : 'Disabled (admin-only)'}
-                </span>
+            )}
+            <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <FormInput
+                label="Current Password"
+                name="current_password"
+                type="password"
+                value={pwForm.current_password}
+                onChange={(e) => setPwForm((p) => ({ ...p, current_password: e.target.value }))}
+                required
+              />
+              <FormInput
+                label="New Password"
+                name="new_password"
+                type="password"
+                value={pwForm.new_password}
+                onChange={(e) => setPwForm((p) => ({ ...p, new_password: e.target.value }))}
+                required
+                placeholder="Minimum 8 characters"
+              />
+              <FormInput
+                label="Confirm New Password"
+                name="confirm_password"
+                type="password"
+                value={pwForm.confirm_password}
+                onChange={(e) => setPwForm((p) => ({ ...p, confirm_password: e.target.value }))}
+                required
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={pwSaving}>
+                  {pwSaving ? 'Updating...' : 'Update Password'}
+                </button>
               </div>
-              <div className="info-row">
-                <span className="info-label">Password Storage</span>
-                <span className="info-value">Salted bcrypt hashing — plaintext passwords are never stored.</span>
-              </div>
-              <div className="info-row">
-                <span className="info-label">Token Strategy</span>
-                <span className="info-value">Stateless JWT Bearer tokens ready for production RBAC.</span>
-              </div>
-            </div>
+            </form>
           </div>
         </div>
       </div>
 
-      <div className="card" style={{ marginBottom: 22 }}>
-        <div className="card-header">
-          <div>
-            <div className="card-title">Team Users{isAdmin ? ` (${users.length})` : ''}</div>
-            <div className="card-subtitle">System users who can be assigned leads and activities</div>
+      {/* Administrative Settings (Admin Only) */}
+      {isAdmin && (
+        <>
+          <div className="dashboard-charts-grid">
+            <div className="card">
+              <div className="card-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Database size={17} color="#4f46e5" />
+                  <div className="card-title">System & Database Status</div>
+                </div>
+                {health && (
+                  <span className={`badge ${isHealthy ? 'badge-green' : 'badge-red'}`}>
+                    {isHealthy ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+                    {isHealthy ? 'Connected' : 'Unavailable'}
+                  </span>
+                )}
+              </div>
+              <div className="card-body">
+                <div className="info-list">
+                  <div className="info-row">
+                    <span className="info-label">Backend API</span>
+                    <span className="info-value">FastAPI REST API (`/docs` for Swagger UI)</span>
+                  </div>
+                  <div className="info-row">
+                    <span className="info-label">Database Connection</span>
+                    <span className="info-value">
+                      {loading ? 'Checking...' : health?.database === 'connected' ? 'PostgreSQL / SQLAlchemy connected' : health?.detail || 'Disconnected'}
+                    </span>
+                  </div>
+                  <div className="info-row">
+                    <span className="info-label">API Version</span>
+                    <span className="info-value">Urban CRM MVP v1.0.0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Shield size={17} color="#4f46e5" />
+                  <div className="card-title">Authentication Architecture</div>
+                </div>
+              </div>
+              <div className="card-body">
+                <div className="info-list">
+                  <div className="info-row">
+                    <span className="info-label">Enforcement Mode</span>
+                    <span className="info-value">
+                      {authRequired ? 'JWT Required (AUTH_REQUIRED=true)' : 'Open Dev Mode (AUTH_REQUIRED=false)'}
+                    </span>
+                  </div>
+                  <div className="info-row">
+                    <span className="info-label">Public Registration</span>
+                    <span className="info-value">
+                      {registrationEnabled ? 'Enabled (default role: employee)' : 'Disabled (admin-only)'}
+                    </span>
+                  </div>
+                  <div className="info-row">
+                    <span className="info-label">Password Storage</span>
+                    <span className="info-value">Salted bcrypt hashing — plaintext passwords are never stored.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-          {isAdmin && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-              <Plus size={14} />
-              Add User
-            </button>
-          )}
-        </div>
-        {!isAdmin ? (
-          <div className="empty-state" style={{ padding: '28px 16px' }}>
-            <p>User account management requires Administrator privileges.</p>
+
+          <div className="card" style={{ marginBottom: 22 }}>
+            <div className="card-header">
+              <div>
+                <div className="card-title">Team Users ({users.length})</div>
+                <div className="card-subtitle">Create accounts, manage roles, and activate or deactivate employees</div>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+                <Plus size={14} />
+                Add User
+              </button>
+            </div>
+            {users.length === 0 ? (
+              <div className="empty-state" style={{ padding: '28px 16px' }}>
+                <p>No users configured yet. Run `python seed.py` or add a team member.</p>
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Job Title</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Joined</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.id}>
+                        <td style={{ fontWeight: 600, color: '#0f172a' }}>{u.full_name}</td>
+                        <td>{u.email}</td>
+                        <td>{u.job_title || '—'}</td>
+                        <td>
+                          <select
+                            className="inline-select"
+                            aria-label={`Role for ${u.full_name}`}
+                            value={u.role}
+                            onChange={(e) => handleRoleChange(u, e.target.value)}
+                          >
+                            <option value="admin">admin</option>
+                            <option value="employee">employee</option>
+                            {u.role === 'manager' && <option value="manager">manager</option>}
+                          </select>
+                        </td>
+                        <td>
+                          <span className={`badge ${u.is_active ? 'badge-green' : 'badge-slate'}`}>
+                            {u.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td className="tabular">{formatDate(u.created_at)}</td>
+                        <td>
+                          <div className="table-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleToggleActive(u)}
+                              disabled={currentUser?.id === u.id}
+                              title={currentUser?.id === u.id ? 'Cannot deactivate your own account' : undefined}
+                            >
+                              {u.is_active ? 'Deactivate' : 'Activate'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-icon danger"
+                              title={currentUser?.id === u.id ? 'Cannot delete your own account' : 'Delete user'}
+                              disabled={currentUser?.id === u.id}
+                              onClick={() => setDeleteTarget(u)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        ) : users.length === 0 ? (
-          <div className="empty-state" style={{ padding: '28px 16px' }}>
-            <p>No users configured yet. Run `python seed.py` or add a team member.</p>
-          </div>
-        ) : (
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Job Title</th>
-                  <th>Role</th>
-                  <th>Joined</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td style={{ fontWeight: 600, color: '#0f172a' }}>{u.full_name}</td>
-                    <td>{u.email}</td>
-                    <td>{u.job_title || '—'}</td>
-                    <td><StatusBadge value={u.role} dot={false} /></td>
-                    <td className="tabular">{formatDate(u.created_at)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-icon danger"
-                        title={currentUser?.id === u.id ? 'Cannot delete your own account' : 'Delete user'}
-                        disabled={currentUser?.id === u.id}
-                        onClick={() => setDeleteTarget(u)}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </td>
-                  </tr>
+
+          <div className="card">
+            <div className="card-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Layers size={17} color="#4f46e5" />
+                <div>
+                  <div className="card-title">Future Development Roadmap</div>
+                  <div className="card-subtitle">Modular architecture prepared for upcoming phases (not active in MVP)</div>
+                </div>
+              </div>
+            </div>
+            <div className="card-body">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+                {FUTURE_MODULES.map((mod) => (
+                  <div
+                    key={mod}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      border: '1px dashed #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#475569',
+                      fontSize: 13,
+                    }}
+                  >
+                    {mod}
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Layers size={17} color="#4f46e5" />
-            <div>
-              <div className="card-title">Future Development Roadmap</div>
-              <div className="card-subtitle">Modular architecture prepared for upcoming phases (not active in MVP)</div>
+              </div>
             </div>
           </div>
-        </div>
-        <div className="card-body">
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
-            {FUTURE_MODULES.map((mod) => (
-              <div
-                key={mod}
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  border: '1px dashed #cbd5e1',
-                  background: '#f8fafc',
-                  color: '#475569',
-                  fontSize: 13,
-                }}
-              >
-                {mod}
+
+          <Modal
+            isOpen={modalOpen}
+            onClose={() => setModalOpen(false)}
+            title="Add Team User"
+            footer={
+              <>
+                <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" form="user-form" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Creating...' : 'Create User'}
+                </button>
+              </>
+            }
+          >
+            <form id="user-form" onSubmit={handleCreateUser} noValidate>
+              <div className="form-grid">
+                <FormInput label="Full Name" name="full_name" value={form.full_name} onChange={handleChange} required error={errors.full_name} placeholder="e.g. Jordan Lee" />
+                <FormInput label="Job Title" name="job_title" value={form.job_title} onChange={handleChange} placeholder="e.g. Senior Consultant" />
+                <FormInput label="Email" name="email" type="email" value={form.email} onChange={handleChange} required error={errors.email} placeholder="jordan@company.com" />
+                <FormInput
+                  label="Role"
+                  name="role"
+                  type="select"
+                  value={form.role}
+                  onChange={handleChange}
+                  options={[
+                    { value: 'admin', label: 'Admin' },
+                    { value: 'employee', label: 'Employee' },
+                  ]}
+                />
+                <FormInput label="Password" name="password" type="password" value={form.password} onChange={handleChange} required error={errors.password} placeholder="Minimum 8 characters" fullWidth />
               </div>
-            ))}
-          </div>
-        </div>
-      </div>
+            </form>
+          </Modal>
 
-      <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Add Team User"
-        footer={
-          <>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
-              Cancel
-            </button>
-            <button type="submit" form="user-form" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Creating...' : 'Create User'}
-            </button>
-          </>
-        }
-      >
-        <form id="user-form" onSubmit={handleCreateUser} noValidate>
-          <div className="form-grid">
-            <FormInput
-              label="Full Name"
-              name="full_name"
-              value={form.full_name}
-              onChange={handleChange}
-              required
-              error={errors.full_name}
-              placeholder="e.g. Jordan Lee"
-            />
-            <FormInput
-              label="Job Title"
-              name="job_title"
-              value={form.job_title}
-              onChange={handleChange}
-              placeholder="e.g. Senior Consultant"
-            />
-            <FormInput
-              label="Email"
-              name="email"
-              type="email"
-              value={form.email}
-              onChange={handleChange}
-              required
-              error={errors.email}
-              placeholder="jordan@company.com"
-            />
-            <FormInput
-              label="Role"
-              name="role"
-              type="select"
-              value={form.role}
-              onChange={handleChange}
-              options={[
-                { value: 'admin', label: 'Admin' },
-                { value: 'manager', label: 'Manager' },
-                { value: 'employee', label: 'Employee' },
-              ]}
-            />
-            <FormInput
-              label="Password"
-              name="password"
-              type="password"
-              value={form.password}
-              onChange={handleChange}
-              required
-              error={errors.password}
-              placeholder="Minimum 8 characters"
-              fullWidth
-            />
-          </div>
-        </form>
-      </Modal>
-
-      <ConfirmationDialog
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDeleteUser}
-        loading={deleting}
-        title="Delete User"
-        message={
-          deleteTarget
-            ? `Are you sure you want to remove "${deleteTarget.full_name}"? Leads and activities assigned to them will become unassigned.`
-            : ''
-        }
-      />
+          <ConfirmationDialog
+            isOpen={Boolean(deleteTarget)}
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={handleDeleteUser}
+            loading={deleting}
+            title="Delete User"
+            message={
+              deleteTarget
+                ? `Are you sure you want to remove "${deleteTarget.full_name}"? Leads and activities assigned to them will become unassigned.`
+                : ''
+            }
+          />
+        </>
+      )}
     </div>
   )
 }

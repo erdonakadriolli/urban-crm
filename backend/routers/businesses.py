@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from database import get_db
+from models import User
 from schemas import (
     BusinessCreate,
     BusinessDetailResponse,
@@ -12,7 +13,7 @@ from schemas import (
     PaginatedResponse,
 )
 from services.activity_service import serialize_activity
-from services.auth_service import get_current_user_optional
+from services.auth_service import get_current_user_required, is_admin, require_admin
 from services.business_service import (
     create_business,
     delete_business,
@@ -26,7 +27,7 @@ from services.lead_service import serialize_lead
 router = APIRouter(
     prefix="/api/businesses",
     tags=["Businesses"],
-    dependencies=[Depends(get_current_user_optional)],
+    dependencies=[Depends(get_current_user_required)],
 )
 
 
@@ -58,12 +59,27 @@ def get_businesses(
 
 
 @router.get("/{business_id}", response_model=BusinessDetailResponse)
-def get_business(business_id: int, db: Session = Depends(get_db)):
+def get_business(
+    business_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
     business = get_business_detail(db, business_id)
+    admin_view = is_admin(current_user)
     contacts_sorted = sorted(business.contacts, key=lambda c: c.created_at, reverse=True)
-    leads_sorted = sorted(business.leads, key=lambda l: l.created_at, reverse=True)
+    leads_filtered = (
+        business.leads
+        if admin_view
+        else [l for l in business.leads if l.assigned_user_id == current_user.id]
+    )
+    activities_filtered = (
+        business.activities
+        if admin_view
+        else [a for a in business.activities if a.assigned_user_id == current_user.id]
+    )
+    leads_sorted = sorted(leads_filtered, key=lambda l: l.created_at, reverse=True)
     activities_sorted = sorted(
-        business.activities,
+        activities_filtered,
         key=lambda a: (a.status != "Pending", a.due_date is None, a.due_date or a.created_at),
     )
 
@@ -102,6 +118,10 @@ def edit_business(business_id: int, payload: BusinessUpdate, db: Session = Depen
 
 
 @router.delete("/{business_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_business(business_id: int, db: Session = Depends(get_db)):
+def remove_business(
+    business_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
     delete_business(db, business_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

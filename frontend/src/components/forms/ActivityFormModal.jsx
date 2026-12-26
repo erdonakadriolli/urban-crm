@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import Modal from '../Modal'
 import FormInput from '../FormInput'
+import { useAuth } from '../../context/AuthContext'
 import { toDateTimeLocalValue } from '../../utils/formatters'
 
 function getInitialActivityForm(activity, defaultBusinessId, defaultContactId, defaultLeadId) {
@@ -46,6 +47,7 @@ function ActivityFormInner({
   options,
   saving,
 }) {
+  const { isAdmin } = useAuth()
   const [form, setForm] = useState(() =>
     getInitialActivityForm(activity, defaultBusinessId, defaultContactId, defaultLeadId)
   )
@@ -95,18 +97,21 @@ function ActivityFormInner({
   const handleSubmit = (e) => {
     e.preventDefault()
     if (!validate()) return
-    onSubmit({
+    const payload = {
       activity_type: form.activity_type,
       title: form.title.trim(),
       description: form.description || null,
       business_id: form.business_id ? Number(form.business_id) : null,
       contact_id: form.contact_id ? Number(form.contact_id) : null,
       lead_id: form.lead_id ? Number(form.lead_id) : null,
-      assigned_user_id: form.assigned_user_id ? Number(form.assigned_user_id) : null,
       activity_date: form.activity_date ? new Date(form.activity_date).toISOString() : null,
       due_date: form.due_date ? new Date(form.due_date).toISOString() : null,
       status: form.status,
-    })
+    }
+    if (isAdmin) {
+      payload.assigned_user_id = form.assigned_user_id ? Number(form.assigned_user_id) : null
+    }
+    onSubmit(payload)
   }
 
   return (
@@ -134,7 +139,9 @@ function ActivityFormInner({
           <FormInput label="Related Business" name="business_id" type="select" value={form.business_id} onChange={handleChange} options={businesses.map((b) => ({ value: String(b.id), label: b.name }))} emptyOptionLabel="None" />
           <FormInput label="Related Contact" name="contact_id" type="select" value={form.contact_id} onChange={handleChange} options={filteredContacts.map((c) => ({ value: String(c.id), label: `${c.first_name} ${c.last_name}` }))} emptyOptionLabel="None" />
           <FormInput label="Related Lead" name="lead_id" type="select" value={form.lead_id} onChange={handleChange} options={filteredLeads.map((l) => ({ value: String(l.id), label: l.title }))} emptyOptionLabel="None" />
-          <FormInput label="Assigned Employee" name="assigned_user_id" type="select" value={form.assigned_user_id} onChange={handleChange} options={users.map((u) => ({ value: String(u.id), label: u.full_name }))} emptyOptionLabel="Unassigned" />
+          {isAdmin && (
+            <FormInput label="Assigned Employee" name="assigned_user_id" type="select" value={form.assigned_user_id} onChange={handleChange} options={users.map((u) => ({ value: String(u.id), label: u.full_name }))} emptyOptionLabel="Unassigned" />
+          )}
           <FormInput label="Activity Date" name="activity_date" type="datetime-local" value={form.activity_date} onChange={handleChange} />
           <FormInput label="Due Date" name="due_date" type="datetime-local" value={form.due_date} onChange={handleChange} />
           <FormInput label="Description" name="description" type="textarea" value={form.description} onChange={handleChange} placeholder="Summary of call, meeting notes, or next steps..." fullWidth />

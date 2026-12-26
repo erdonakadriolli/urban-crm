@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from models import Activity, Business, Contact, Lead, User
+from services.auth_service import is_admin
 from schemas import (
     BusinessSummary,
     ContactSummary,
@@ -98,6 +99,7 @@ SORT_COLUMNS = {
 
 def list_leads(
     db: Session,
+    current_user: User,
     search: Optional[str] = None,
     status_filter: Optional[str] = None,
     source: Optional[str] = None,
@@ -119,6 +121,12 @@ def list_leads(
         )
     )
 
+    if not is_admin(current_user):
+        # Employees may only view leads assigned to themselves.
+        query = query.filter(Lead.assigned_user_id == current_user.id)
+    elif assigned_user_id is not None:
+        query = query.filter(Lead.assigned_user_id == assigned_user_id)
+
     if search and search.strip():
         pattern = f"%{search.strip()}%"
         query = query.filter(
@@ -136,8 +144,6 @@ def list_leads(
         query = query.filter(Lead.priority == priority.strip())
     if business_id is not None:
         query = query.filter(Lead.business_id == business_id)
-    if assigned_user_id is not None:
-        query = query.filter(Lead.assigned_user_id == assigned_user_id)
 
     total = query.count()
 
@@ -160,7 +166,7 @@ def list_leads(
     }
 
 
-def get_lead_or_404(db: Session, lead_id: int) -> Lead:
+def get_lead_or_404(db: Session, lead_id: int, current_user: Optional[User] = None) -> Lead:
     lead = (
         db.query(Lead)
         .options(
@@ -171,7 +177,7 @@ def get_lead_or_404(db: Session, lead_id: int) -> Lead:
         .filter(Lead.id == lead_id)
         .first()
     )
-    if not lead:
+    if not lead or (current_user and not is_admin(current_user) and lead.assigned_user_id != current_user.id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Lead with ID {lead_id} was not found.",
@@ -179,7 +185,7 @@ def get_lead_or_404(db: Session, lead_id: int) -> Lead:
     return lead
 
 
-def get_lead_detail(db: Session, lead_id: int) -> Lead:
+def get_lead_detail(db: Session, lead_id: int, current_user: User) -> Lead:
     lead = (
         db.query(Lead)
         .options(
@@ -193,7 +199,7 @@ def get_lead_detail(db: Session, lead_id: int) -> Lead:
         .filter(Lead.id == lead_id)
         .first()
     )
-    if not lead:
+    if not lead or (not is_admin(current_user) and lead.assigned_user_id != current_user.id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Lead with ID {lead_id} was not found.",
@@ -201,18 +207,36 @@ def get_lead_detail(db: Session, lead_id: int) -> Lead:
     return lead
 
 
-def create_lead(db: Session, payload: LeadCreate) -> LeadResponse:
-    _validate_references(db, payload.business_id, payload.contact_id, payload.assigned_user_id)
-    lead = Lead(**payload.model_dump())
+def create_lead(db: Session, payload: LeadCreate, current_user: User) -> LeadResponse:
+    data = payload.model_dump()
+    if not is_admin(current_user):
+        requested_owner = data.get("assigned_user_id")
+        if requested_owner is not None and requested_owner != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Employees cannot assign leads to other users.",
+            )
+        data["assigned_user_id"] = current_user.id
+
+    _validate_references(db, data["business_id"], data.get("contact_id"), data.get("assigned_user_id"))
+    lead = Lead(**data)
     db.add(lead)
     db.commit()
-    lead = get_lead_or_404(db, lead.id)
+    lead = get_lead_or_404(db, lead.id, current_user)
     return serialize_lead(lead, 0)
 
 
-def update_lead(db: Session, lead_id: int, payload: LeadUpdate) -> LeadResponse:
-    lead = get_lead_or_404(db, lead_id)
+def update_lead(db: Session, lead_id: int, payload: LeadUpdate, current_user: User) -> LeadResponse:
+    lead = get_lead_or_404(db, lead_id, current_user)
     update_data = payload.model_dump(exclude_unset=True)
+
+    if not is_admin(current_user) and "assigned_user_id" in update_data:
+        requested_owner = update_data["assigned_user_id"]
+        if requested_owner != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Employees cannot reassign leads to other users.",
+            )
 
     target_business_id = update_data.get("business_id", lead.business_id)
     target_contact_id = update_data["contact_id"] if "contact_id" in update_data else lead.contact_id
@@ -228,7 +252,7 @@ def update_lead(db: Session, lead_id: int, payload: LeadUpdate) -> LeadResponse:
         setattr(lead, key, value)
 
     db.commit()
-    lead = get_lead_or_404(db, lead_id)
+    lead = get_lead_or_404(db, lead_id, current_user)
     count = _get_lead_activity_counts(db, [lead.id]).get(lead.id, 0)
     return serialize_lead(lead, count)
 

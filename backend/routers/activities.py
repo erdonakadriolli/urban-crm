@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from database import get_db
+from models import User
 from schemas import (
     ActivityCreate,
     ActivityResponse,
@@ -18,12 +19,12 @@ from services.activity_service import (
     serialize_activity,
     update_activity,
 )
-from services.auth_service import get_current_user_optional
+from services.auth_service import get_current_user_required
 
 router = APIRouter(
     prefix="/api/activities",
     tags=["Activities"],
-    dependencies=[Depends(get_current_user_optional)],
+    dependencies=[Depends(get_current_user_required)],
 )
 
 
@@ -41,9 +42,11 @@ def get_activities(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=200),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
 ):
     return list_activities(
         db=db,
+        current_user=current_user,
         search=search,
         activity_type=activity_type,
         status_filter=status,
@@ -59,22 +62,39 @@ def get_activities(
 
 
 @router.get("/{activity_id}", response_model=ActivityResponse)
-def get_activity(activity_id: int, db: Session = Depends(get_db)):
-    activity = get_activity_or_404(db, activity_id)
+def get_activity(
+    activity_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
+    activity = get_activity_or_404(db, activity_id, current_user)
     return serialize_activity(activity)
 
 
 @router.post("", response_model=ActivityResponse, status_code=status.HTTP_201_CREATED)
-def add_activity(payload: ActivityCreate, db: Session = Depends(get_db)):
-    return create_activity(db, payload)
+def add_activity(
+    payload: ActivityCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
+    return create_activity(db, payload, current_user)
 
 
 @router.put("/{activity_id}", response_model=ActivityResponse)
-def edit_activity(activity_id: int, payload: ActivityUpdate, db: Session = Depends(get_db)):
-    return update_activity(db, activity_id, payload)
+def edit_activity(
+    activity_id: int,
+    payload: ActivityUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
+    return update_activity(db, activity_id, payload, current_user)
 
 
 @router.delete("/{activity_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_activity(activity_id: int, db: Session = Depends(get_db)):
-    delete_activity(db, activity_id)
+def remove_activity(
+    activity_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user_required),
+):
+    delete_activity(db, activity_id, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
