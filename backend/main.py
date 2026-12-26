@@ -14,6 +14,12 @@ from routers import activities, auth, businesses, contacts, dashboard, leads, us
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("urban_crm")
 
+if (
+    settings.APP_ENV.strip().lower() == "production"
+    and settings.SECRET_KEY.startswith(("dev-only", "CHANGE_ME"))
+):
+    raise RuntimeError("SECRET_KEY must be set to a strong random value in production.")
+
 app = FastAPI(
     title=settings.APP_NAME,
     description=(

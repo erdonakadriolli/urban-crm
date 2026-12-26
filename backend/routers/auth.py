@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from config import settings
 from database import get_db
 from models import User
-from schemas import LoginRequest, TokenResponse, UserCreate, UserResponse
+from schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from services.auth_service import (
     authenticate_user,
     create_access_token,
@@ -17,7 +17,10 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 @router.get("/config")
 def get_auth_config():
-    return {"auth_required": settings.AUTH_REQUIRED}
+    return {
+        "auth_required": settings.is_auth_enforced,
+        "registration_enabled": settings.ALLOW_PUBLIC_REGISTRATION,
+    }
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -34,13 +37,19 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: UserCreate, db: Session = Depends(get_db)):
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    if not settings.ALLOW_PUBLIC_REGISTRATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is disabled. Please contact an administrator.",
+        )
     existing = db.query(User).filter(User.email.ilike(payload.email.strip())).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A user account with this email already exists.",
         )
+    # Public self-registration ALWAYS receives the least-privileged role.
     user = User(
         full_name=payload.full_name,
         email=payload.email.lower().strip(),

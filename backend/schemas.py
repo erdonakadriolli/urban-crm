@@ -119,6 +119,27 @@ class UserSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=150)
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=128)
+    job_title: Optional[str] = Field(default=None, max_length=120)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        if isinstance(v, str):
+            v = v.strip()
+        if not v:
+            raise ValueError("Full name is required.")
+        return v
+
+    @field_validator("job_title", mode="before")
+    @classmethod
+    def clean_job_title(cls, v: Optional[str]) -> Optional[str]:
+        return _strip_optional(v)
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1)

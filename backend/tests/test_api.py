@@ -1,5 +1,6 @@
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -12,14 +13,20 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-# Ensure test env doesn't depend on local Postgres credentials
+# Ensure tests run strictly against isolated in-memory DB with auth ENFORCED
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-os.environ["AUTH_REQUIRED"] = "false"
+os.environ["AUTH_REQUIRED"] = "true"
+os.environ["ALLOW_PUBLIC_REGISTRATION"] = "true"
 
+from config import settings  # noqa: E402
 from database import Base, get_db  # noqa: E402
 from main import app  # noqa: E402
 from models import User  # noqa: E402
-from services.auth_service import hash_password  # noqa: E402
+from services.auth_service import create_access_token, hash_password  # noqa: E402
+
+# Force auth settings regardless of .env contents
+settings.AUTH_REQUIRED = True
+settings.ALLOW_PUBLIC_REGISTRATION = True
 
 
 @pytest.fixture()
@@ -60,20 +67,108 @@ def client(test_db):
     app.dependency_overrides.clear()
 
 
-def test_root_and_meta_options(client):
+@pytest.fixture()
+def admin_user(test_db):
+    user = User(
+        full_name="Test Admin",
+        email="admin@example.com",
+        hashed_password=hash_password("AdminStrongPass123!"),
+        role="admin",
+        job_title="Administrator",
+        is_active=True,
+    )
+    test_db.add(user)
+    test_db.commit()
+    test_db.refresh(user)
+    return user
+
+
+@pytest.fixture()
+def admin_headers(admin_user):
+    token = create_access_token(user_id=admin_user.id, role=admin_user.role)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def employee_user(test_db):
+    user = User(
+        full_name="Test Employee",
+        email="employee@example.com",
+        hashed_password=hash_password("EmployeePass123!"),
+        role="employee",
+        job_title="Consultant",
+        is_active=True,
+    )
+    test_db.add(user)
+    test_db.commit()
+    test_db.refresh(user)
+    return user
+
+
+@pytest.fixture()
+def employee_headers(employee_user):
+    token = create_access_token(user_id=employee_user.id, role=employee_user.role)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_public_root_and_auth_config(client):
     res = client.get("/")
     assert res.status_code == 200
     assert res.json()["name"] == "Urban CRM API"
 
-    meta = client.get("/api/meta/options")
-    assert meta.status_code == 200
-    data = meta.json()
-    assert "New" in data["lead_statuses"]
-    assert "Won" in data["lead_statuses"]
-    assert "Phone Call" in data["activity_types"]
+    cfg = client.get("/api/auth/config")
+    assert cfg.status_code == 200
+    assert cfg.json()["auth_required"] is True
+    assert cfg.json()["registration_enabled"] is True
 
 
-def test_auth_flow_and_password_hashing(client, test_db):
+@pytest.mark.parametrize(
+    "method,url,payload",
+    [
+        ("GET", "/api/dashboard", None),
+        ("GET", "/api/meta/options", None),
+        ("GET", "/api/businesses", None),
+        ("POST", "/api/businesses", {"name": "Hack Co", "sector": "Tech"}),
+        ("PUT", "/api/businesses/1", {"name": "Hack"}),
+        ("DELETE", "/api/businesses/1", None),
+        ("GET", "/api/contacts", None),
+        ("POST", "/api/contacts", {"first_name": "A", "last_name": "B", "business_id": 1}),
+        ("GET", "/api/leads", None),
+        ("POST", "/api/leads", {"title": "Hack Lead", "business_id": 1}),
+        ("GET", "/api/activities", None),
+        ("POST", "/api/activities", {"activity_type": "Email", "title": "Hack Act"}),
+        ("GET", "/api/users", None),
+        ("GET", "/api/users/admin/list", None),
+        ("POST", "/api/users", {"full_name": "Evil", "email": "evil@example.com", "password": "Password123!"}),
+        ("GET", "/api/auth/me", None),
+    ],
+)
+def test_unauthenticated_requests_rejected(client, method, url, payload):
+    kwargs = {"json": payload} if payload is not None else {}
+    res = client.request(method, url, **kwargs)
+    assert res.status_code == 401, f"{method} {url} returned {res.status_code} instead of 401"
+
+
+def test_invalid_malformed_and_expired_tokens_rejected(client, admin_user):
+    for bad_header in [
+        {"Authorization": "Bearer not-a-valid-jwt"},
+        {"Authorization": "Bearer aaa.bbb.ccc"},
+        {"Authorization": "Basic dXNlcjpwYXNz"},
+        {"Authorization": ""},
+    ]:
+        res = client.get("/api/dashboard", headers=bad_header)
+        assert res.status_code == 401
+
+    expired_token = create_access_token(
+        user_id=admin_user.id,
+        role=admin_user.role,
+        expires_delta=timedelta(seconds=-10),
+    )
+    res = client.get("/api/dashboard", headers={"Authorization": f"Bearer {expired_token}"})
+    assert res.status_code == 401
+
+
+def test_auth_registration_prevents_role_escalation_and_duplicates(client, test_db):
     reg = client.post(
         "/api/auth/register",
         json={
@@ -81,15 +176,29 @@ def test_auth_flow_and_password_hashing(client, test_db):
             "email": "advisor@example.com",
             "password": "StrongPassword123!",
             "job_title": "Analyst",
+            "role": "admin",  # Attempted privilege escalation must be ignored
         },
     )
     assert reg.status_code == 201
-    user_id = reg.json()["id"]
-    assert "hashed_password" not in reg.json()
+    data = reg.json()
+    assert data["role"] == "employee"
+    assert "hashed_password" not in data
 
-    db_user = test_db.query(User).filter(User.id == user_id).first()
+    # Password is bcrypt-hashed in database
+    db_user = test_db.query(User).filter(User.id == data["id"]).first()
     assert db_user.hashed_password != "StrongPassword123!"
     assert db_user.hashed_password.startswith("$2")
+
+    # Duplicate email rejected (case-insensitive)
+    dup = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Duplicate User",
+            "email": "ADVISOR@example.com",
+            "password": "StrongPassword123!",
+        },
+    )
+    assert dup.status_code == 409
 
     # Wrong password rejected
     bad_login = client.post(
@@ -98,20 +207,67 @@ def test_auth_flow_and_password_hashing(client, test_db):
     )
     assert bad_login.status_code == 401
 
-    # Correct login issues JWT
+    # Valid login issues JWT and /me returns user
     ok_login = client.post(
         "/api/auth/login",
         json={"email": "advisor@example.com", "password": "StrongPassword123!"},
     )
     assert ok_login.status_code == 200
     token = ok_login.json()["access_token"]
-
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
     assert me.json()["email"] == "advisor@example.com"
+    assert me.json()["role"] == "employee"
 
 
-def test_full_crm_crud_relationships_search_and_dashboard(client):
+def test_rbac_blocks_standard_user_from_admin_endpoints(client, admin_user, employee_headers, admin_headers):
+    # Employee cannot list full admin users or create/edit/delete users
+    assert client.get("/api/users/admin/list", headers=employee_headers).status_code == 403
+    assert client.get(f"/api/users/{admin_user.id}", headers=employee_headers).status_code == 403
+    assert client.post(
+        "/api/users",
+        json={"full_name": "X", "email": "x@example.com", "password": "Password123!", "role": "admin"},
+        headers=employee_headers,
+    ).status_code == 403
+    assert client.put(
+        f"/api/users/{admin_user.id}",
+        json={"role": "employee"},
+        headers=employee_headers,
+    ).status_code == 403
+    assert client.delete(f"/api/users/{admin_user.id}", headers=employee_headers).status_code == 403
+
+    # Admin CAN access admin user list
+    res = client.get("/api/users/admin/list", headers=admin_headers)
+    assert res.status_code == 200
+    assert len(res.json()) >= 1
+
+    # Admin cannot delete themselves or demote the last active admin
+    assert client.delete(f"/api/users/{admin_user.id}", headers=admin_headers).status_code == 400
+    assert client.put(
+        f"/api/users/{admin_user.id}",
+        json={"role": "employee"},
+        headers=admin_headers,
+    ).status_code == 400
+
+
+def test_production_mode_always_enforces_auth():
+    orig_env = settings.APP_ENV
+    orig_req = settings.AUTH_REQUIRED
+    try:
+        settings.APP_ENV = "production"
+        settings.AUTH_REQUIRED = False
+        assert settings.is_auth_enforced is True
+    finally:
+        settings.APP_ENV = orig_env
+        settings.AUTH_REQUIRED = orig_req
+
+
+def test_full_crm_crud_relationships_search_and_dashboard(client, employee_headers):
+    # Meta options accessible when authenticated
+    meta = client.get("/api/meta/options", headers=employee_headers)
+    assert meta.status_code == 200
+    assert "New" in meta.json()["lead_statuses"]
+
     # 1. Create businesses
     b1 = client.post(
         "/api/businesses",
@@ -124,6 +280,7 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "email": "hello@alpha.example.com",
             "status": "Active",
         },
+        headers=employee_headers,
     )
     assert b1.status_code == 201
     b1_id = b1.json()["id"]
@@ -136,6 +293,7 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "registration_number": "REG-001",
             "sector": "Consulting",
         },
+        headers=employee_headers,
     )
     assert dup.status_code == 409
 
@@ -148,20 +306,28 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "municipality": "Harborview",
             "status": "Prospect",
         },
+        headers=employee_headers,
     )
     assert b2.status_code == 201
     b2_id = b2.json()["id"]
 
     # Filter businesses
-    filtered = client.get("/api/businesses", params={"sector": "Consulting", "municipality": "Center"})
+    filtered = client.get(
+        "/api/businesses",
+        params={"sector": "Consulting", "municipality": "Center"},
+        headers=employee_headers,
+    )
     assert filtered.status_code == 200
     assert filtered.json()["total"] == 1
     assert filtered.json()["items"][0]["name"] == "Alpha Consulting"
 
     # Update business
-    upd = client.put(f"/api/businesses/{b1_id}", json={"size": "Large"})
+    upd = client.put(f"/api/businesses/{b1_id}", json={"size": "Large"}, headers=employee_headers)
     assert upd.status_code == 200
     assert upd.json()["size"] == "Large"
+
+    # Invalid ID returns 404
+    assert client.get("/api/businesses/999999", headers=employee_headers).status_code == 404
 
     # 2. Create contacts
     c1 = client.post(
@@ -175,12 +341,13 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "business_id": b1_id,
             "contact_type": "Decision Maker",
         },
+        headers=employee_headers,
     )
     assert c1.status_code == 201
     c1_id = c1.json()["id"]
 
     # Full name search works
-    c_search = client.get("/api/contacts", params={"search": "Elena Rossi"})
+    c_search = client.get("/api/contacts", params={"search": "Elena Rossi"}, headers=employee_headers)
     assert c_search.status_code == 200
     assert c_search.json()["total"] == 1
 
@@ -188,6 +355,7 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
     bad_contact = client.post(
         "/api/contacts",
         json={"first_name": "Bad", "last_name": "Email", "email": "not-an-email", "business_id": b1_id},
+        headers=employee_headers,
     )
     assert bad_contact.status_code == 422
 
@@ -203,6 +371,7 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "priority": "High",
             "estimated_value": 10000,
         },
+        headers=employee_headers,
     )
     assert bad_lead.status_code == 400
 
@@ -217,6 +386,7 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "priority": "High",
             "estimated_value": 50000,
         },
+        headers=employee_headers,
     )
     assert l1.status_code == 201
     l1_id = l1.json()["id"]
@@ -231,11 +401,12 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "priority": "Medium",
             "estimated_value": 30000,
         },
+        headers=employee_headers,
     )
     assert l2.status_code == 201
 
     # Lead search by business name
-    l_search = client.get("/api/leads", params={"search": "Alpha"})
+    l_search = client.get("/api/leads", params={"search": "Alpha"}, headers=employee_headers)
     assert l_search.status_code == 200
     assert l_search.json()["total"] == 1
 
@@ -243,10 +414,24 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
     neg_lead = client.post(
         "/api/leads",
         json={"title": "Neg", "business_id": b1_id, "estimated_value": -50},
+        headers=employee_headers,
     )
     assert neg_lead.status_code == 422
 
-    # 4. Create activities
+    # 4. Activities (reject mismatched business/contact/lead)
+    bad_act = client.post(
+        "/api/activities",
+        json={
+            "activity_type": "Meeting",
+            "title": "Mismatched",
+            "business_id": b2_id,
+            "lead_id": l1_id,  # belongs to b1!
+            "status": "Pending",
+        },
+        headers=employee_headers,
+    )
+    assert bad_act.status_code == 400
+
     a1 = client.post(
         "/api/activities",
         json={
@@ -257,19 +442,18 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
             "due_date": "2026-12-30T10:00:00Z",
             "status": "Pending",
         },
+        headers=employee_headers,
     )
     assert a1.status_code == 201
     a1_id = a1.json()["id"]
-    # Auto-resolved business_id from lead
     assert a1.json()["business_id"] == b1_id
 
-    # Mark activity completed
-    a_done = client.put(f"/api/activities/{a1_id}", json={"status": "Completed"})
+    a_done = client.put(f"/api/activities/{a1_id}", json={"status": "Completed"}, headers=employee_headers)
     assert a_done.status_code == 200
     assert a_done.json()["status"] == "Completed"
 
     # 5. Dashboard reflects real DB stats
-    dash = client.get("/api/dashboard")
+    dash = client.get("/api/dashboard", headers=employee_headers)
     assert dash.status_code == 200
     stats = dash.json()["stats"]
     assert stats["total_businesses"] == 2
@@ -282,18 +466,18 @@ def test_full_crm_crud_relationships_search_and_dashboard(client):
     assert stats["won_value"] == 30000.0
 
     # 6. Business detail returns nested related records
-    detail = client.get(f"/api/businesses/{b1_id}")
+    detail = client.get(f"/api/businesses/{b1_id}", headers=employee_headers)
     assert detail.status_code == 200
     assert len(detail.json()["contacts"]) == 1
     assert len(detail.json()["leads"]) == 1
     assert len(detail.json()["activities"]) == 1
 
     # 7. Deleting business cascades contacts & leads, sets activity business_id to null
-    del_res = client.delete(f"/api/businesses/{b1_id}")
+    del_res = client.delete(f"/api/businesses/{b1_id}", headers=employee_headers)
     assert del_res.status_code == 204
-    assert client.get(f"/api/businesses/{b1_id}").status_code == 404
-    assert client.get(f"/api/contacts/{c1_id}").status_code == 404
-    assert client.get(f"/api/leads/{l1_id}").status_code == 404
-    act_after = client.get(f"/api/activities/{a1_id}")
+    assert client.get(f"/api/businesses/{b1_id}", headers=employee_headers).status_code == 404
+    assert client.get(f"/api/contacts/{c1_id}", headers=employee_headers).status_code == 404
+    assert client.get(f"/api/leads/{l1_id}", headers=employee_headers).status_code == 404
+    act_after = client.get(f"/api/activities/{a1_id}", headers=employee_headers)
     assert act_after.status_code == 200
     assert act_after.json()["business_id"] is None

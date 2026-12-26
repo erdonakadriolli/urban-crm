@@ -1,10 +1,10 @@
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Menu, LogIn, LogOut } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getInitials } from '../utils/formatters'
 
 const ROUTE_META = [
-  { match: (p) => p === '/', title: 'Dashboard', subtitle: 'Overview of businesses, pipeline leads, and follow-ups' },
+  { match: (p) => p === '/' || p === '/dashboard', title: 'Dashboard', subtitle: 'Overview of businesses, pipeline leads, and follow-ups' },
   { match: (p) => p.startsWith('/businesses/'), title: 'Business Profile', subtitle: 'Detailed account overview, contacts, leads, and activity history' },
   { match: (p) => p === '/businesses', title: 'Businesses', subtitle: 'Manage registered companies and client organizations' },
   { match: (p) => p.startsWith('/contacts/'), title: 'Contact Profile', subtitle: 'Individual details, associated business, and interactions' },
@@ -17,10 +17,16 @@ const ROUTE_META = [
 
 export default function Navbar({ onOpenMobileMenu }) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const { user, isAuthenticated, logout } = useAuth()
   const meta = ROUTE_META.find((r) => r.match(pathname)) || {
     title: 'Urban CRM',
     subtitle: 'Business and Client Relationship Management',
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login', { replace: true })
   }
 
   return (
@@ -53,7 +59,7 @@ export default function Navbar({ onOpenMobileMenu }) {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={logout}
+              onClick={handleLogout}
               title="Sign out"
             >
               <LogOut size={14} />

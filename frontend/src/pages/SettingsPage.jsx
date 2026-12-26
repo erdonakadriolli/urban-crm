@@ -19,7 +19,7 @@ const FUTURE_MODULES = [
 ]
 
 export default function SettingsPage() {
-  const { authRequired } = useAuth()
+  const { authRequired, registrationEnabled, isAdmin, user: currentUser } = useAuth()
   const toast = useToast()
 
   const [health, setHealth] = useState(null)
@@ -47,9 +47,12 @@ export default function SettingsPage() {
 
   useEffect(() => {
     let active = true
+    const usersPromise = isAdmin
+      ? usersApi.listAdmin().catch(() => [])
+      : Promise.resolve([])
     Promise.all([
       healthApi.check().catch((err) => ({ status: 'offline', database: 'disconnected', detail: extractApiError(err) })),
-      usersApi.list().catch(() => []),
+      usersPromise,
     ])
       .then(([hRes, uRes]) => {
         if (!active) return
@@ -62,7 +65,7 @@ export default function SettingsPage() {
     return () => {
       active = false
     }
-  }, [reloadTick])
+  }, [reloadTick, isAdmin])
 
   const handleChange = (e) => {
     const { name, value } = e.target
@@ -165,7 +168,13 @@ export default function SettingsPage() {
               <div className="info-row">
                 <span className="info-label">Enforcement Mode</span>
                 <span className="info-value">
-                  {authRequired ? 'JWT Required (`AUTH_REQUIRED=true`)' : 'Open MVP Mode (`AUTH_REQUIRED=false`)'}
+                  {authRequired ? 'JWT Required (AUTH_REQUIRED=true)' : 'Open Dev Mode (AUTH_REQUIRED=false)'}
+                </span>
+              </div>
+              <div className="info-row">
+                <span className="info-label">Public Registration</span>
+                <span className="info-value">
+                  {registrationEnabled ? 'Enabled (default role: employee)' : 'Disabled (admin-only)'}
                 </span>
               </div>
               <div className="info-row">
@@ -184,15 +193,21 @@ export default function SettingsPage() {
       <div className="card" style={{ marginBottom: 22 }}>
         <div className="card-header">
           <div>
-            <div className="card-title">Team Users ({users.length})</div>
+            <div className="card-title">Team Users{isAdmin ? ` (${users.length})` : ''}</div>
             <div className="card-subtitle">System users who can be assigned leads and activities</div>
           </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-            <Plus size={14} />
-            Add User
-          </button>
+          {isAdmin && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+              <Plus size={14} />
+              Add User
+            </button>
+          )}
         </div>
-        {users.length === 0 ? (
+        {!isAdmin ? (
+          <div className="empty-state" style={{ padding: '28px 16px' }}>
+            <p>User account management requires Administrator privileges.</p>
+          </div>
+        ) : users.length === 0 ? (
           <div className="empty-state" style={{ padding: '28px 16px' }}>
             <p>No users configured yet. Run `python seed.py` or add a team member.</p>
           </div>
@@ -221,7 +236,8 @@ export default function SettingsPage() {
                       <button
                         type="button"
                         className="btn-icon danger"
-                        title="Delete user"
+                        title={currentUser?.id === u.id ? 'Cannot delete your own account' : 'Delete user'}
+                        disabled={currentUser?.id === u.id}
                         onClick={() => setDeleteTarget(u)}
                       >
                         <Trash2 size={15} />

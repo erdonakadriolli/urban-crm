@@ -31,6 +31,12 @@ const api = axios.create({
   timeout: 15000,
 })
 
+let unauthorizedHandler = null
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler
+}
+
 api.interceptors.request.use((config) => {
   const token = tokenStorage.get()
   if (token) {
@@ -38,6 +44,22 @@ api.interceptors.request.use((config) => {
   }
   return config
 })
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status
+    const reqUrl = error?.config?.url || ''
+    const isAuthAttempt = reqUrl.includes('/auth/login') || reqUrl.includes('/auth/register')
+    if (status === 401 && !isAuthAttempt) {
+      tokenStorage.clear()
+      if (typeof unauthorizedHandler === 'function') {
+        unauthorizedHandler()
+      }
+    }
+    return Promise.reject(error)
+  }
+)
 
 export function extractApiError(error, fallback = 'An unexpected error occurred.') {
   if (!error) return fallback
@@ -79,6 +101,7 @@ export const dashboardApi = {
 
 export const usersApi = {
   list: (params) => api.get('/users', { params: cleanParams(params) }).then((r) => r.data),
+  listAdmin: () => api.get('/users/admin/list').then((r) => r.data),
   create: (payload) => api.post('/users', payload).then((r) => r.data),
   update: (id, payload) => api.put(`/users/${id}`, payload).then((r) => r.data),
   remove: (id) => api.delete(`/users/${id}`),

@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "dev-only-change-in-production-urban-crm-secret"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
-    AUTH_REQUIRED: bool = False
+    AUTH_REQUIRED: bool = True
+    ALLOW_PUBLIC_REGISTRATION: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -23,6 +24,13 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @property
+    def is_auth_enforced(self) -> bool:
+        """Authentication is always enforced in production and enabled by default."""
+        if self.APP_ENV.strip().lower() == "production":
+            return True
+        return self.AUTH_REQUIRED
 
     @property
     def cors_origins_list(self) -> List[str]:

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Briefcase, AlertCircle, ArrowLeft } from 'lucide-react'
 import FormInput from '../components/FormInput'
 import { useAuth } from '../context/AuthContext'
@@ -7,15 +7,30 @@ import { useToast } from '../context/ToastContext'
 import { authApi, extractApiError } from '../services/api'
 import { validateEmail } from '../utils/formatters'
 
-export default function LoginPage() {
+export default function LoginPage({ initialMode = 'login' }) {
   const navigate = useNavigate()
-  const { login, authRequired } = useAuth()
+  const location = useLocation()
+  const { login, authRequired, registrationEnabled, isAuthenticated } = useAuth()
   const toast = useToast()
 
-  const [mode, setMode] = useState('login')
+  const effectiveInitialMode =
+    initialMode === 'register' && registrationEnabled ? 'register' : 'login'
+
+  const [mode, setMode] = useState(effectiveInitialMode)
   const [form, setForm] = useState({ full_name: '', email: '', password: '', job_title: '' })
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  // Compute safe post-login destination
+  const fromLocation = location.state?.from
+  const redirectPath =
+    fromLocation?.pathname && !['/login', '/register', '/signup'].includes(fromLocation.pathname)
+      ? `${fromLocation.pathname}${fromLocation.search || ''}`
+      : '/'
+
+  if (isAuthenticated) {
+    return <Navigate to={redirectPath} replace />
+  }
 
   const handleChange = (e) => {
     const { name, value } = e.target
@@ -25,6 +40,10 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (mode === 'register' && (!form.full_name.trim() || form.full_name.trim().length < 2)) {
+      setError('Please enter your full name (at least 2 characters).')
+      return
+    }
     if (!form.email || !validateEmail(form.email)) {
       setError('Please enter a valid email address.')
       return
@@ -43,18 +62,18 @@ export default function LoginPage() {
     try {
       if (mode === 'register') {
         await authApi.register({
-          full_name: form.full_name,
-          email: form.email,
+          full_name: form.full_name.trim(),
+          email: form.email.trim(),
           password: form.password,
-          job_title: form.job_title || undefined,
+          job_title: form.job_title.trim() || undefined,
         })
-        await login(form.email, form.password)
+        await login(form.email.trim(), form.password)
         toast.success('Account created and signed in.')
       } else {
-        await login(form.email, form.password)
+        await login(form.email.trim(), form.password)
         toast.success('Welcome back to Urban CRM.')
       }
-      navigate('/')
+      navigate(redirectPath, { replace: true })
     } catch (err) {
       setError(extractApiError(err, 'Authentication failed.'))
     } finally {
@@ -84,7 +103,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
           {mode === 'register' && (
             <>
               <FormInput
@@ -120,7 +139,7 @@ export default function LoginPage() {
             value={form.password}
             onChange={handleChange}
             required
-            placeholder="Enter password"
+            placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter password'}
           />
           <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
             {submitting
@@ -131,31 +150,33 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
-          {mode === 'login' ? (
-            <>
-              Don&apos;t have an account?{' '}
-              <button
-                type="button"
-                onClick={() => { setMode('register'); setError('') }}
-                style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Register
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => { setMode('login'); setError('') }}
-                style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
-              >
-                Sign In
-              </button>
-            </>
-          )}
-        </div>
+        {registrationEnabled && (
+          <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
+            {mode === 'login' ? (
+              <>
+                Don&apos;t have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => { setMode('register'); setError('') }}
+                  style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Register
+                </button>
+              </>
+            ) : (
+              <>
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => { setMode('login'); setError('') }}
+                  style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Sign In
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         {!authRequired && (
           <div style={{ marginTop: 16, textAlign: 'center' }}>

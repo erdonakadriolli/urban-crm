@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import MainLayout from './layouts/MainLayout'
@@ -13,8 +13,18 @@ import ActivitiesPage from './pages/ActivitiesPage'
 import SettingsPage from './pages/SettingsPage'
 import LoginPage from './pages/LoginPage'
 
+function ProtectedRoute({ children }) {
+  const { authRequired, isAuthenticated } = useAuth()
+  const location = useLocation()
+
+  if (authRequired && !isAuthenticated) {
+    return <Navigate to="/login" state={{ from: location }} replace />
+  }
+  return children
+}
+
 function AppRoutes() {
-  const { authRequired, isAuthenticated, initializing } = useAuth()
+  const { initializing } = useAuth()
 
   if (initializing) {
     return (
@@ -25,14 +35,20 @@ function AppRoutes() {
     )
   }
 
-  const protectedElement =
-    authRequired && !isAuthenticated ? <Navigate to="/login" replace /> : <MainLayout />
-
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route element={protectedElement}>
+      <Route path="/login" element={<LoginPage initialMode="login" />} />
+      <Route path="/register" element={<LoginPage initialMode="register" />} />
+      <Route path="/signup" element={<LoginPage initialMode="register" />} />
+      <Route
+        element={
+          <ProtectedRoute>
+            <MainLayout />
+          </ProtectedRoute>
+        }
+      >
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/businesses" element={<BusinessesPage />} />
         <Route path="/businesses/:id" element={<BusinessDetailPage />} />
         <Route path="/contacts" element={<ContactsPage />} />

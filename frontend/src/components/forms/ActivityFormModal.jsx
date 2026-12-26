@@ -63,7 +63,24 @@ function ActivityFormInner({
 
   const handleChange = (e) => {
     const { name, value } = e.target
-    setForm((prev) => ({ ...prev, [name]: value }))
+    setForm((prev) => {
+      const next = { ...prev, [name]: value }
+      if (name === 'business_id' && value) {
+        if (
+          prev.contact_id &&
+          !contacts.some((c) => String(c.id) === String(prev.contact_id) && String(c.business_id) === String(value))
+        ) {
+          next.contact_id = ''
+        }
+        if (
+          prev.lead_id &&
+          !leads.some((l) => String(l.id) === String(prev.lead_id) && String(l.business_id) === String(value))
+        ) {
+          next.lead_id = ''
+        }
+      }
+      return next
+    })
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }))
   }
 

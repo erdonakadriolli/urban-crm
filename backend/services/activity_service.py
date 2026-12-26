@@ -57,6 +57,11 @@ def _validate_references(
             )
         if resolved_business_id is None:
             resolved_business_id = lead.business_id
+        elif lead.business_id != resolved_business_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The selected lead does not belong to the selected business.",
+            )
 
     if contact_id is not None:
         contact = db.query(Contact).filter(Contact.id == contact_id).first()
@@ -67,6 +72,11 @@ def _validate_references(
             )
         if resolved_business_id is None:
             resolved_business_id = contact.business_id
+        elif contact.business_id != resolved_business_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The selected contact does not belong to the selected business.",
+            )
 
     if resolved_business_id is not None:
         exists = db.query(Business.id).filter(Business.id == resolved_business_id).first()

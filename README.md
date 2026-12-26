@@ -139,7 +139,8 @@ Edit `backend/.env` and set:
 DATABASE_URL=postgresql+psycopg2://postgres:YOUR_PASSWORD@localhost:5432/urban_crm
 SECRET_KEY=replace-with-a-random-secret
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-AUTH_REQUIRED=false
+AUTH_REQUIRED=true
+ALLOW_PUBLIC_REGISTRATION=true
 ```
 
 > Generate a secure secret key with:
@@ -225,8 +226,14 @@ npm run build
 
 ---
 
-## 10. Authentication Mode
+## 10. Authentication, Registration & Roles
 
-By default, `AUTH_REQUIRED=false` lets you explore the MVP dashboard immediately without blocking on a login screen, while still supporting real account registration, `bcrypt` hashing, and JWT sign-in at `/login`.
+Authentication is **enabled by default** (`AUTH_REQUIRED=true`) and **always enforced when `APP_ENV=production`** (even if `AUTH_REQUIRED=false` is set accidentally).
 
-Set `AUTH_REQUIRED=true` in `backend/.env` to require a valid JWT Bearer token on all CRM endpoints and redirect unauthenticated users to `/login`.
+- **Protected frontend routes**: `/`, `/dashboard`, `/businesses`, `/contacts`, `/leads`, `/activities`, and `/settings` redirect unauthenticated visitors to `/login` (preserving the requested URL for redirect back after sign-in).
+- **Protected backend endpoints**: All CRM, dashboard, metadata, and user endpoints reject missing, malformed, invalid, or expired JWT Bearer tokens with `401 Unauthorized`.
+- **Public endpoints**: `/`, `/api/health`, `/api/auth/config`, `/api/auth/login`, and (when `ALLOW_PUBLIC_REGISTRATION=true`) `/api/auth/register`.
+- **Registration (`/register` / `/signup`)**: Uses a dedicated `RegisterRequest` schema that does not accept role or status fields; self-registered users always receive the least-privileged `employee` role, passwords are hashed with salted `bcrypt`, and duplicate emails are rejected (`409 Conflict`).
+- **Roles & permissions**:
+  - `admin`: Full CRM access plus administrative user management (`/api/users/admin/list`, `POST/PUT/DELETE /api/users`, and `/settings` Team Users management). Safeguards prevent deleting or demoting the last active administrator.
+  - `manager` / `employee`: Access to permitted CRM modules and team assignment dropdowns (`GET /api/users`). Cannot access admin-only user management endpoints (`403 Forbidden`).

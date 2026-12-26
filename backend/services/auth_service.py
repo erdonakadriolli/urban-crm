@@ -88,9 +88,11 @@ def get_current_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> Optional[User]:
+    auth_enforced = settings.is_auth_enforced
+
     if credentials and credentials.scheme.lower() == "bearer":
         user = _decode_user_from_token(credentials.credentials, db)
-        if user is None and settings.AUTH_REQUIRED:
+        if user is None and auth_enforced:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired authentication token.",
@@ -98,10 +100,21 @@ def get_current_user_optional(
             )
         return user
 
-    if settings.AUTH_REQUIRED:
+    if auth_enforced:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication is required to access this resource.",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return None
+
+
+def require_admin(
+    current_user: User = Depends(get_current_user_required),
+) -> User:
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges are required to perform this action.",
+        )
+    return current_user

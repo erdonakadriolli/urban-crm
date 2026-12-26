@@ -1,21 +1,41 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { authApi, tokenStorage } from '../services/api'
+import { authApi, setUnauthorizedHandler, tokenStorage } from '../services/api'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => tokenStorage.getUser())
-  const [authRequired, setAuthRequired] = useState(false)
+  // Fail-closed: require authentication by default until backend config confirms otherwise.
+  const [authRequired, setAuthRequired] = useState(true)
+  const [registrationEnabled, setRegistrationEnabled] = useState(true)
   const [initializing, setInitializing] = useState(true)
+
+  const logout = useCallback(() => {
+    tokenStorage.clear()
+    setUser(null)
+  }, [])
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null)
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
 
   useEffect(() => {
     let active = true
     async function bootstrap() {
       try {
         const cfg = await authApi.getConfig()
-        if (active) setAuthRequired(Boolean(cfg.auth_required))
+        if (active) {
+          setAuthRequired(cfg.auth_required !== false)
+          if (typeof cfg.registration_enabled === 'boolean') {
+            setRegistrationEnabled(cfg.registration_enabled)
+          }
+        }
       } catch {
-        // Backend may not be running yet; keep default
+        // Keep fail-closed default when backend config cannot be fetched
+        if (active) setAuthRequired(true)
       }
 
       if (tokenStorage.get()) {
@@ -29,6 +49,8 @@ export function AuthProvider({ children }) {
           tokenStorage.clear()
           if (active) setUser(null)
         }
+      } else if (active) {
+        setUser(null)
       }
       if (active) setInitializing(false)
     }
@@ -46,17 +68,14 @@ export function AuthProvider({ children }) {
     return res.user
   }, [])
 
-  const logout = useCallback(() => {
-    tokenStorage.clear()
-    setUser(null)
-  }, [])
-
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: Boolean(user),
+        isAdmin: user?.role === 'admin',
         authRequired,
+        registrationEnabled,
         initializing,
         login,
         logout,
