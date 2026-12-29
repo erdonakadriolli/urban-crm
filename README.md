@@ -2,6 +2,12 @@
 
 Urban CRM is a modular, full-stack CRM MVP designed for consulting and business services companies to manage registered businesses, contacts, leads, and daily follow-up activities from a single workspace.
 
+> **Client Handover Documentation:**
+> - [PROJECT_HANDOVER.md](./PROJECT_HANDOVER.md) — Architecture, modules, security model, verification results, and handover checklist
+> - [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) — Complete documentation for all 41 REST endpoints and frontend API communication
+> - [DATABASE_DOCUMENTATION.md](./DATABASE_DOCUMENTATION.md) — Schema, relationships, constraints, record counts, anonymized samples, and migrations
+> - [INSTALLATION_GUIDE.md](./INSTALLATION_GUIDE.md) — Step-by-step installation, environment setup, migrations, startup, and deployment guide
+
 ---
 
 ## 1. Project Overview
