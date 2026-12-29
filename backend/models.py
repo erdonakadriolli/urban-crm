@@ -47,9 +47,27 @@ class User(TimestampMixin, Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(50), default="employee", nullable=False)
     job_title: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(30), default="active", index=True, nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    approved_by_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
 
     # Relationships
+    approved_by: Mapped[Optional["User"]] = relationship(
+        remote_side="User.id",
+        foreign_keys=[approved_by_id],
+    )
     assigned_leads: Mapped[List["Lead"]] = relationship(
         back_populates="assigned_user",
         foreign_keys="Lead.assigned_user_id",

@@ -42,9 +42,14 @@ def create_access_token(user_id: int, role: str, expires_delta: Optional[timedel
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
+def is_user_approved_and_active(user: Optional[User]) -> bool:
+    return bool(user and user.is_active and getattr(user, "status", "active") == "active")
+
+
 def authenticate_user(db: Session, email: str, password: str) -> Optional[User]:
+    """Verify email and password only; caller checks approval/active status."""
     user = db.query(User).filter(User.email.ilike(email.strip())).first()
-    if not user or not user.is_active:
+    if not user:
         return None
     if not verify_password(password, user.hashed_password):
         return None
@@ -60,7 +65,11 @@ def _decode_user_from_token(token: str, db: Session) -> Optional[User]:
         user_id = int(user_id_str)
     except (JWTError, ValueError, TypeError):
         return None
-    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+    user = (
+        db.query(User)
+        .filter(User.id == user_id, User.is_active.is_(True), User.status == "active")
+        .first()
+    )
     return user
 
 

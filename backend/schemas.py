@@ -32,6 +32,7 @@ LEAD_PRIORITIES = ("Low", "Medium", "High", "Urgent")
 ACTIVITY_TYPES = ("Phone Call", "Email", "Meeting", "Follow-up", "General Note")
 ACTIVITY_STATUSES = ("Pending", "Completed")
 USER_ROLES = ("admin", "manager", "employee")
+USER_STATUSES = ("pending", "active", "rejected", "suspended")
 
 
 def _strip_optional(value: Optional[str]) -> Optional[str]:
@@ -84,6 +85,7 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=128)
+    must_change_password: bool = True
 
 
 class UserUpdate(BaseModel):
@@ -91,6 +93,7 @@ class UserUpdate(BaseModel):
     role: Optional[str] = None
     job_title: Optional[str] = Field(default=None, max_length=120)
     is_active: Optional[bool] = None
+    status: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
     @field_validator("role")
@@ -100,13 +103,29 @@ class UserUpdate(BaseModel):
             raise ValueError(f"Role must be one of: {', '.join(USER_ROLES)}")
         return v
 
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in USER_STATUSES:
+            raise ValueError(f"Status must be one of: {', '.join(USER_STATUSES)}")
+        return v
+
 
 class UserResponse(UserBase):
     id: int
+    status: str = "active"
+    approved_at: Optional[datetime] = None
+    approved_by_id: Optional[int] = None
+    must_change_password: bool = False
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class RegisterResponse(BaseModel):
+    message: str
+    user: UserResponse
 
 
 class UserSummary(BaseModel):
@@ -690,6 +709,7 @@ class DashboardStats(BaseModel):
     pending_activities: int
     total_pipeline_value: float
     won_value: float
+    pending_registrations: int = 0
 
 
 class DashboardResponse(BaseModel):

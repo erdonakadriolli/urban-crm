@@ -42,6 +42,12 @@ const VARIANT_MAP = {
   admin: 'badge-purple',
   manager: 'badge-blue',
   employee: 'badge-slate',
+
+  // User account statuses
+  pending: 'badge-amber',
+  active: 'badge-green',
+  rejected: 'badge-red',
+  suspended: 'badge-orange',
 }
 
 export default function StatusBadge({ value, dot = true, className = '' }) {

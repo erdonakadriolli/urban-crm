@@ -104,8 +104,13 @@ export const dashboardApi = {
 export const usersApi = {
   list: (params) => api.get('/users', { params: cleanParams(params) }).then((r) => r.data),
   listAdmin: () => api.get('/users/admin/list').then((r) => r.data),
+  listPending: () => api.get('/users/pending').then((r) => r.data),
   create: (payload) => api.post('/users', payload).then((r) => r.data),
   update: (id, payload) => api.put(`/users/${id}`, payload).then((r) => r.data),
+  approve: (id) => api.post(`/users/${id}/approve`).then((r) => r.data),
+  reject: (id) => api.post(`/users/${id}/reject`).then((r) => r.data),
+  suspend: (id) => api.post(`/users/${id}/suspend`).then((r) => r.data),
+  activate: (id) => api.post(`/users/${id}/activate`).then((r) => r.data),
   remove: (id) => api.delete(`/users/${id}`),
 }
 

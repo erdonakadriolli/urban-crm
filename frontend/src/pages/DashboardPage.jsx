@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ArrowRight,
   AlertCircle,
+  UserCheck,
 } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -138,6 +139,28 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {isAdmin && stats.pending_registrations > 0 && (
+        <div
+          className="alert-banner warning"
+          style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <UserCheck size={18} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>
+                {stats.pending_registrations} pending registration{' '}
+                {stats.pending_registrations === 1 ? 'request' : 'requests'}
+              </strong>{' '}
+              awaiting administrator approval.
+            </span>
+          </div>
+          <Link to="/settings" className="btn btn-secondary btn-sm">
+            Review Requests
+            <ArrowRight size={13} />
+          </Link>
+        </div>
+      )}
 
       {error && (
         <div className="alert-banner error">

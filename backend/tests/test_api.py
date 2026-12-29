@@ -65,14 +65,15 @@ def client(test_db):
     app.dependency_overrides.clear()
 
 
-def _make_user(db, full_name, email, role, password="StrongPassword123!"):
+def _make_user(db, full_name, email, role, password="StrongPassword123!", status="active", is_active=True):
     user = User(
         full_name=full_name,
         email=email,
         hashed_password=hash_password(password),
         role=role,
         job_title="Staff",
-        is_active=True,
+        status=status,
+        is_active=is_active,
     )
     db.add(user)
     db.commit()
@@ -152,31 +153,128 @@ def test_invalid_and_expired_tokens_return_401(client, admin_user):
     assert client.get("/api/dashboard", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
 
-def test_public_registration_ignores_role_and_is_active(client, test_db):
+def test_public_registration_creates_pending_employee_no_token(client, test_db):
     reg = client.post(
         "/api/auth/register",
         json={
             "full_name": "New Hire",
             "email": "newhire@example.com",
+            "job_title": "Analyst",
             "password": "StrongPassword123!",
             "role": "admin",
-            "is_active": False,
+            "status": "active",
+            "is_active": True,
+            "approved_by_id": 1,
         },
     )
     assert reg.status_code == 201
     body = reg.json()
-    assert body["role"] == "employee"
-    assert body["is_active"] is True
-    assert "hashed_password" not in body
+    assert "access_token" not in body
+    assert body["message"] == "Your registration has been submitted. Please wait for administrator approval."
+    user_data = body["user"]
+    assert user_data["role"] == "employee"
+    assert user_data["status"] == "pending"
+    assert user_data["is_active"] is False
+    assert user_data["approved_at"] is None
+    assert user_data["approved_by_id"] is None
+    assert "hashed_password" not in user_data
 
-    db_user = test_db.query(User).filter(User.id == body["id"]).first()
+    db_user = test_db.query(User).filter(User.id == user_data["id"]).first()
     assert db_user.hashed_password.startswith("$2")
+
+    # Pending user cannot log in
+    pending_login = client.post(
+        "/api/auth/login",
+        json={"email": "newhire@example.com", "password": "StrongPassword123!"},
+    )
+    assert pending_login.status_code == 403
+    assert "pending" in pending_login.json()["detail"].lower()
 
     dup = client.post(
         "/api/auth/register",
         json={"full_name": "Dup", "email": "NEWHIRE@example.com", "password": "StrongPassword123!"},
     )
     assert dup.status_code == 409
+
+
+def test_admin_approval_rejection_suspension_and_dashboard_count(client, admin_user, employee_a):
+    h_admin = _headers(admin_user)
+    h_emp = _headers(employee_a)
+
+    # Register two pending users
+    r1 = client.post(
+        "/api/auth/register",
+        json={"full_name": "Pending Approve", "email": "approve@example.com", "password": "StrongPassword123!"},
+    )
+    r2 = client.post(
+        "/api/auth/register",
+        json={"full_name": "Pending Reject", "email": "reject@example.com", "password": "StrongPassword123!"},
+    )
+    assert r1.status_code == 201 and r2.status_code == 201
+    id_approve = r1.json()["user"]["id"]
+    id_reject = r2.json()["user"]["id"]
+
+    # Employee cannot view pending requests or approve/reject/suspend
+    assert client.get("/api/users/pending", headers=h_emp).status_code == 403
+    assert client.post(f"/api/users/{id_approve}/approve", headers=h_emp).status_code == 403
+    assert client.post(f"/api/users/{id_reject}/reject", headers=h_emp).status_code == 403
+    assert client.post(f"/api/users/{employee_a.id}/suspend", headers=h_emp).status_code == 403
+
+    # Admin dashboard shows 2 pending registrations; employee sees 0
+    assert client.get("/api/dashboard", headers=h_admin).json()["stats"]["pending_registrations"] == 2
+    assert client.get("/api/dashboard", headers=h_emp).json()["stats"]["pending_registrations"] == 0
+
+    # Admin lists pending requests
+    pending_list = client.get("/api/users/pending", headers=h_admin)
+    assert pending_list.status_code == 200
+    assert len(pending_list.json()) == 2
+
+    # Admin approves user 1
+    approved = client.post(f"/api/users/{id_approve}/approve", headers=h_admin)
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "active"
+    assert approved.json()["is_active"] is True
+    assert approved.json()["role"] == "employee"
+    assert approved.json()["approved_at"] is not None
+    assert approved.json()["approved_by_id"] == admin_user.id
+
+    # Cannot approve again
+    assert client.post(f"/api/users/{id_approve}/approve", headers=h_admin).status_code == 400
+
+    # Approved user can log in
+    ok_login = client.post("/api/auth/login", json={"email": "approve@example.com", "password": "StrongPassword123!"})
+    assert ok_login.status_code == 200
+    approved_token = ok_login.json()["access_token"]
+
+    # Admin rejects user 2 (record preserved, cannot log in)
+    rejected = client.post(f"/api/users/{id_reject}/reject", headers=h_admin)
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["is_active"] is False
+    rej_login = client.post("/api/auth/login", json={"email": "reject@example.com", "password": "StrongPassword123!"})
+    assert rej_login.status_code == 403
+    assert "rejected" in rej_login.json()["detail"].lower()
+
+    # Admin suspends approved user -> existing token AND new login both fail
+    susp = client.post(f"/api/users/{id_approve}/suspend", headers=h_admin)
+    assert susp.status_code == 200
+    assert susp.json()["status"] == "suspended"
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {approved_token}"}).status_code == 401
+    susp_login = client.post("/api/auth/login", json={"email": "approve@example.com", "password": "StrongPassword123!"})
+    assert susp_login.status_code == 403
+    assert "suspended" in susp_login.json()["detail"].lower()
+
+    # Admin cannot suspend themselves or the last active admin
+    assert client.post(f"/api/users/{admin_user.id}/suspend", headers=h_admin).status_code == 400
+
+    # Admin reactivates suspended user -> login works again
+    act = client.post(f"/api/users/{id_approve}/activate", headers=h_admin)
+    assert act.status_code == 200
+    assert act.json()["status"] == "active"
+    assert client.post("/api/auth/login", json={"email": "approve@example.com", "password": "StrongPassword123!"}).status_code == 200
+
+    # Pending count drops to 0
+    assert client.get("/api/dashboard", headers=h_admin).json()["stats"]["pending_registrations"] == 0
 
 
 def test_profile_update_and_password_change(client, employee_a):
@@ -241,17 +339,29 @@ def test_admin_user_management_and_last_admin_protection(client, admin_user):
     )
     assert created.status_code == 201
     uid = created.json()["id"]
+    assert created.json()["status"] == "active"
+    assert created.json()["must_change_password"] is True
 
-    # Deactivate -> login rejected
+    # Deactivate -> login rejected (403)
     deact = client.put(f"/api/users/{uid}", json={"is_active": False}, headers=h)
     assert deact.status_code == 200
     assert deact.json()["is_active"] is False
-    assert client.post("/api/auth/login", json={"email": "managed@example.com", "password": "ManagedPassword123!"}).status_code == 401
+    assert deact.json()["status"] == "suspended"
+    assert client.post("/api/auth/login", json={"email": "managed@example.com", "password": "ManagedPassword123!"}).status_code == 403
 
-    # Reactivate and promote -> works
+    # Reactivate and change password clears must_change_password
     react = client.put(f"/api/users/{uid}", json={"is_active": True, "role": "employee"}, headers=h)
     assert react.status_code == 200
-    assert client.post("/api/auth/login", json={"email": "managed@example.com", "password": "ManagedPassword123!"}).status_code == 200
+    assert react.json()["status"] == "active"
+    login_res = client.post("/api/auth/login", json={"email": "managed@example.com", "password": "ManagedPassword123!"})
+    assert login_res.status_code == 200
+    managed_token = login_res.json()["access_token"]
+    assert client.post(
+        "/api/auth/change-password",
+        json={"current_password": "ManagedPassword123!", "new_password": "FinalPassword123!"},
+        headers={"Authorization": f"Bearer {managed_token}"},
+    ).status_code == 200
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {managed_token}"}).json()["must_change_password"] is False
 
     # Last active admin cannot be deleted, demoted, or deactivated
     assert client.delete(f"/api/users/{admin_user.id}", headers=h).status_code == 400

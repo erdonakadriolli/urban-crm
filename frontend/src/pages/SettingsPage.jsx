@@ -9,6 +9,9 @@ import {
   Database,
   UserCircle,
   KeyRound,
+  UserCheck,
+  UserX,
+  Clock,
 } from 'lucide-react'
 import StatusBadge from '../components/StatusBadge'
 import Modal from '../components/Modal'
@@ -51,6 +54,7 @@ export default function SettingsPage() {
   // Admin state
   const [health, setHealth] = useState(null)
   const [users, setUsers] = useState([])
+  const [pendingUsers, setPendingUsers] = useState([])
   const [loading, setLoading] = useState(true)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -61,11 +65,14 @@ export default function SettingsPage() {
     password: '',
     role: 'employee',
     job_title: '',
+    must_change_password: true,
   })
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
-  const [deleting, setDeleting] = useState(false)
+  const [rejectTarget, setRejectTarget] = useState(null)
+  const [suspendTarget, setSuspendTarget] = useState(null)
+  const [actionBusy, setActionBusy] = useState(false)
 
   const loadSettings = useCallback(() => {
     setReloadTick((t) => t + 1)
@@ -77,11 +84,13 @@ export default function SettingsPage() {
     Promise.all([
       healthApi.check().catch((err) => ({ status: 'offline', database: 'disconnected', detail: extractApiError(err) })),
       usersApi.listAdmin().catch(() => []),
+      usersApi.listPending().catch(() => []),
     ])
-      .then(([hRes, uRes]) => {
+      .then(([hRes, uRes, pRes]) => {
         if (!active) return
         setHealth(hRes)
         setUsers(uRes)
+        setPendingUsers(pRes)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -134,6 +143,9 @@ export default function SettingsPage() {
         new_password: pwForm.new_password,
       })
       setPwForm({ current_password: '', new_password: '', confirm_password: '' })
+      if (currentUser?.must_change_password) {
+        updateCurrentUser({ ...currentUser, must_change_password: false })
+      }
       toast.success('Password changed successfully.')
     } catch (err) {
       setPwError(extractApiError(err, 'Could not change password.'))
@@ -143,8 +155,8 @@ export default function SettingsPage() {
   }
 
   const handleChange = (e) => {
-    const { name, value } = e.target
-    setForm((prev) => ({ ...prev, [name]: value }))
+    const { name, value, type, checked } = e.target
+    setForm((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value }))
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }))
   }
 
@@ -160,14 +172,77 @@ export default function SettingsPage() {
     setSaving(true)
     try {
       await usersApi.create(form)
-      toast.success(`Created team account for "${form.full_name}".`)
+      toast.success(`Created active account for "${form.full_name}".`)
       setModalOpen(false)
-      setForm({ full_name: '', email: '', password: '', role: 'employee', job_title: '' })
+      setForm({
+        full_name: '',
+        email: '',
+        password: '',
+        role: 'employee',
+        job_title: '',
+        must_change_password: true,
+      })
       loadSettings()
     } catch (err) {
       toast.error(extractApiError(err, 'Could not create user.'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleApproveUser = async (targetUser) => {
+    setActionBusy(true)
+    try {
+      await usersApi.approve(targetUser.id)
+      toast.success(`Approved "${targetUser.full_name}". They can now sign in.`)
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not approve registration.'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleRejectUser = async () => {
+    if (!rejectTarget) return
+    setActionBusy(true)
+    try {
+      await usersApi.reject(rejectTarget.id)
+      toast.success(`Rejected registration request for "${rejectTarget.full_name}".`)
+      setRejectTarget(null)
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not reject registration.'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleSuspendUser = async () => {
+    if (!suspendTarget) return
+    setActionBusy(true)
+    try {
+      await usersApi.suspend(suspendTarget.id)
+      toast.success(`Suspended "${suspendTarget.full_name}".`)
+      setSuspendTarget(null)
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not suspend account.'))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const handleActivateUser = async (targetUser) => {
+    setActionBusy(true)
+    try {
+      await usersApi.activate(targetUser.id)
+      toast.success(`Activated "${targetUser.full_name}".`)
+      loadSettings()
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not activate account.'))
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -181,21 +256,9 @@ export default function SettingsPage() {
     }
   }
 
-  const handleToggleActive = async (targetUser) => {
-    try {
-      await usersApi.update(targetUser.id, { is_active: !targetUser.is_active })
-      toast.success(
-        `${targetUser.is_active ? 'Deactivated' : 'Activated'} "${targetUser.full_name}".`
-      )
-      loadSettings()
-    } catch (err) {
-      toast.error(extractApiError(err, 'Could not update account status.'))
-    }
-  }
-
   const handleDeleteUser = async () => {
     if (!deleteTarget) return
-    setDeleting(true)
+    setActionBusy(true)
     try {
       await usersApi.remove(deleteTarget.id)
       toast.success(`Removed "${deleteTarget.full_name}".`)
@@ -204,11 +267,12 @@ export default function SettingsPage() {
     } catch (err) {
       toast.error(extractApiError(err, 'Could not delete user.'))
     } finally {
-      setDeleting(false)
+      setActionBusy(false)
     }
   }
 
   const isHealthy = health?.status === 'healthy'
+  const managedUsers = users.filter((u) => u.status !== 'pending')
 
   return (
     <div>
@@ -217,11 +281,20 @@ export default function SettingsPage() {
           <h1>Settings</h1>
           <p>
             {isAdmin
-              ? 'Manage your profile, system health, security configuration, and team accounts.'
+              ? 'Manage your profile, approve new registrations, and configure team accounts.'
               : 'Manage your personal profile and account password.'}
           </p>
         </div>
       </div>
+
+      {currentUser?.must_change_password && (
+        <div className="alert-banner warning">
+          <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>
+            <strong>Action Required:</strong> You are signed in with a temporary password created by an administrator. Please update your password below.
+          </span>
+        </div>
+      )}
 
       {/* Personal Profile & Password (available to all authenticated users) */}
       <div className="dashboard-charts-grid">
@@ -319,6 +392,172 @@ export default function SettingsPage() {
       {/* Administrative Settings (Admin Only) */}
       {isAdmin && (
         <>
+          {/* Pending Registration Requests */}
+          <div className="card" style={{ marginBottom: 22 }}>
+            <div className="card-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Clock size={17} color="#d97706" />
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div className="card-title">Pending Requests</div>
+                    <span className="badge badge-amber tabular">{pendingUsers.length}</span>
+                  </div>
+                  <div className="card-subtitle">
+                    New self-registrations awaiting administrator approval
+                  </div>
+                </div>
+              </div>
+            </div>
+            {pendingUsers.length === 0 ? (
+              <div className="empty-state" style={{ padding: '24px 16px' }}>
+                <p>No pending registration requests.</p>
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Job Title</th>
+                      <th>Requested Role</th>
+                      <th>Submitted</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td style={{ fontWeight: 600, color: '#0f172a' }}>{u.full_name}</td>
+                        <td>{u.email}</td>
+                        <td>{u.job_title || '—'}</td>
+                        <td><StatusBadge value={u.role} dot={false} /></td>
+                        <td className="tabular">{formatDate(u.created_at)}</td>
+                        <td>
+                          <div className="table-actions">
+                            <button
+                              type="button"
+                              className="btn btn-success-soft btn-sm"
+                              disabled={actionBusy}
+                              onClick={() => handleApproveUser(u)}
+                            >
+                              <UserCheck size={14} />
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={actionBusy}
+                              onClick={() => setRejectTarget(u)}
+                              style={{ color: '#dc2626', borderColor: '#fecaca' }}
+                            >
+                              <UserX size={14} />
+                              Reject
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Team Users */}
+          <div className="card" style={{ marginBottom: 22 }}>
+            <div className="card-header">
+              <div>
+                <div className="card-title">Team Users ({managedUsers.length})</div>
+                <div className="card-subtitle">Approved, rejected, and suspended accounts</div>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
+                <Plus size={14} />
+                Add User
+              </button>
+            </div>
+            {managedUsers.length === 0 ? (
+              <div className="empty-state" style={{ padding: '28px 16px' }}>
+                <p>No managed users configured yet.</p>
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email</th>
+                      <th>Job Title</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Joined</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {managedUsers.map((u) => (
+                      <tr key={u.id}>
+                        <td style={{ fontWeight: 600, color: '#0f172a' }}>{u.full_name}</td>
+                        <td>{u.email}</td>
+                        <td>{u.job_title || '—'}</td>
+                        <td>
+                          <select
+                            className="inline-select"
+                            aria-label={`Role for ${u.full_name}`}
+                            value={u.role}
+                            onChange={(e) => handleRoleChange(u, e.target.value)}
+                            disabled={u.status === 'rejected'}
+                          >
+                            <option value="admin">admin</option>
+                            <option value="employee">employee</option>
+                            {u.role === 'manager' && <option value="manager">manager</option>}
+                          </select>
+                        </td>
+                        <td>
+                          <StatusBadge value={u.status || (u.is_active ? 'active' : 'suspended')} />
+                        </td>
+                        <td className="tabular">{formatDate(u.created_at)}</td>
+                        <td>
+                          <div className="table-actions">
+                            {u.status === 'active' ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => setSuspendTarget(u)}
+                                disabled={currentUser?.id === u.id || actionBusy}
+                                title={currentUser?.id === u.id ? 'Cannot suspend your own account' : undefined}
+                              >
+                                Suspend
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-success-soft btn-sm"
+                                onClick={() => handleActivateUser(u)}
+                                disabled={actionBusy}
+                              >
+                                Activate
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-icon danger"
+                              title={currentUser?.id === u.id ? 'Cannot delete your own account' : 'Delete user'}
+                              disabled={currentUser?.id === u.id || actionBusy}
+                              onClick={() => setDeleteTarget(u)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="dashboard-charts-grid">
             <div className="card">
               <div className="card-header">
@@ -371,7 +610,9 @@ export default function SettingsPage() {
                   <div className="info-row">
                     <span className="info-label">Public Registration</span>
                     <span className="info-value">
-                      {registrationEnabled ? 'Enabled (default role: employee)' : 'Disabled (admin-only)'}
+                      {registrationEnabled
+                        ? 'Enabled (creates pending employee, requires Admin approval)'
+                        : 'Disabled (admin-only)'}
                     </span>
                   </div>
                   <div className="info-row">
@@ -381,89 +622,6 @@ export default function SettingsPage() {
                 </div>
               </div>
             </div>
-          </div>
-
-          <div className="card" style={{ marginBottom: 22 }}>
-            <div className="card-header">
-              <div>
-                <div className="card-title">Team Users ({users.length})</div>
-                <div className="card-subtitle">Create accounts, manage roles, and activate or deactivate employees</div>
-              </div>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setModalOpen(true)}>
-                <Plus size={14} />
-                Add User
-              </button>
-            </div>
-            {users.length === 0 ? (
-              <div className="empty-state" style={{ padding: '28px 16px' }}>
-                <p>No users configured yet. Run `python seed.py` or add a team member.</p>
-              </div>
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Name</th>
-                      <th>Email</th>
-                      <th>Job Title</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th>Joined</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {users.map((u) => (
-                      <tr key={u.id}>
-                        <td style={{ fontWeight: 600, color: '#0f172a' }}>{u.full_name}</td>
-                        <td>{u.email}</td>
-                        <td>{u.job_title || '—'}</td>
-                        <td>
-                          <select
-                            className="inline-select"
-                            aria-label={`Role for ${u.full_name}`}
-                            value={u.role}
-                            onChange={(e) => handleRoleChange(u, e.target.value)}
-                          >
-                            <option value="admin">admin</option>
-                            <option value="employee">employee</option>
-                            {u.role === 'manager' && <option value="manager">manager</option>}
-                          </select>
-                        </td>
-                        <td>
-                          <span className={`badge ${u.is_active ? 'badge-green' : 'badge-slate'}`}>
-                            {u.is_active ? 'Active' : 'Inactive'}
-                          </span>
-                        </td>
-                        <td className="tabular">{formatDate(u.created_at)}</td>
-                        <td>
-                          <div className="table-actions">
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => handleToggleActive(u)}
-                              disabled={currentUser?.id === u.id}
-                              title={currentUser?.id === u.id ? 'Cannot deactivate your own account' : undefined}
-                            >
-                              {u.is_active ? 'Deactivate' : 'Activate'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-icon danger"
-                              title={currentUser?.id === u.id ? 'Cannot delete your own account' : 'Delete user'}
-                              disabled={currentUser?.id === u.id}
-                              onClick={() => setDeleteTarget(u)}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
 
           <div className="card">
@@ -528,16 +686,55 @@ export default function SettingsPage() {
                     { value: 'employee', label: 'Employee' },
                   ]}
                 />
-                <FormInput label="Password" name="password" type="password" value={form.password} onChange={handleChange} required error={errors.password} placeholder="Minimum 8 characters" fullWidth />
+                <FormInput label="Initial Password" name="password" type="password" value={form.password} onChange={handleChange} required error={errors.password} placeholder="Minimum 8 characters" fullWidth />
+                <div className="form-group full">
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', color: '#334155' }}>
+                    <input
+                      type="checkbox"
+                      name="must_change_password"
+                      checked={form.must_change_password}
+                      onChange={handleChange}
+                    />
+                    Require password change on first login
+                  </label>
+                </div>
               </div>
             </form>
           </Modal>
 
           <ConfirmationDialog
+            isOpen={Boolean(rejectTarget)}
+            onClose={() => setRejectTarget(null)}
+            onConfirm={handleRejectUser}
+            loading={actionBusy}
+            title="Reject Registration Request"
+            confirmLabel="Reject Request"
+            message={
+              rejectTarget
+                ? `Reject the registration request from "${rejectTarget.full_name}" (${rejectTarget.email})? They will not be able to sign in, and the record will remain preserved for administrative review.`
+                : ''
+            }
+          />
+
+          <ConfirmationDialog
+            isOpen={Boolean(suspendTarget)}
+            onClose={() => setSuspendTarget(null)}
+            onConfirm={handleSuspendUser}
+            loading={actionBusy}
+            title="Suspend Account"
+            confirmLabel="Suspend"
+            message={
+              suspendTarget
+                ? `Suspend "${suspendTarget.full_name}" (${suspendTarget.email})? Their active sessions will stop working immediately until reactivated.`
+                : ''
+            }
+          />
+
+          <ConfirmationDialog
             isOpen={Boolean(deleteTarget)}
             onClose={() => setDeleteTarget(null)}
             onConfirm={handleDeleteUser}
-            loading={deleting}
+            loading={actionBusy}
             title="Delete User"
             message={
               deleteTarget

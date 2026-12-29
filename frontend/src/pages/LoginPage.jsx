@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { Briefcase, AlertCircle, ArrowLeft } from 'lucide-react'
+import { Briefcase, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import FormInput from '../components/FormInput'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -19,9 +19,9 @@ export default function LoginPage({ initialMode = 'login' }) {
   const [mode, setMode] = useState(effectiveInitialMode)
   const [form, setForm] = useState({ full_name: '', email: '', password: '', job_title: '' })
   const [error, setError] = useState('')
+  const [pendingSuccess, setPendingSuccess] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  // Compute safe post-login destination
   const fromLocation = location.state?.from
   const redirectPath =
     fromLocation?.pathname && !['/login', '/register', '/signup'].includes(fromLocation.pathname)
@@ -61,19 +61,28 @@ export default function LoginPage({ initialMode = 'login' }) {
     setError('')
     try {
       if (mode === 'register') {
-        await authApi.register({
+        const res = await authApi.register({
           full_name: form.full_name.trim(),
           email: form.email.trim(),
           password: form.password,
           job_title: form.job_title.trim() || undefined,
         })
-        await login(form.email.trim(), form.password)
-        toast.success('Account created and signed in.')
+        // Do NOT issue a token or redirect to Dashboard while account is pending approval.
+        setPendingSuccess(
+          res?.message ||
+            'Your registration has been submitted. Please wait for administrator approval.'
+        )
+        setForm({ full_name: '', email: '', password: '', job_title: '' })
       } else {
-        await login(form.email.trim(), form.password)
+        const loggedInUser = await login(form.email.trim(), form.password)
+        if (loggedInUser?.must_change_password) {
+          toast.info('Please change your temporary password before continuing.')
+          navigate('/settings', { replace: true })
+          return
+        }
         toast.success('Welcome back to Urban CRM.')
+        navigate(redirectPath, { replace: true })
       }
-      navigate(redirectPath, { replace: true })
     } catch (err) {
       setError(extractApiError(err, 'Authentication failed.'))
     } finally {
@@ -91,100 +100,140 @@ export default function LoginPage({ initialMode = 'login' }) {
           <div>
             <div style={{ fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Urban CRM</div>
             <div style={{ fontSize: 12.5, color: '#64748b' }}>
-              {mode === 'login' ? 'Sign in to your workspace' : 'Create an employee account'}
+              {pendingSuccess
+                ? 'Registration submitted'
+                : mode === 'login'
+                ? 'Sign in to your workspace'
+                : 'Request an employee account'}
             </div>
           </div>
         </div>
 
-        {error && (
-          <div className="alert-banner error" style={{ marginBottom: 14 }}>
-            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{error}</span>
+        {pendingSuccess ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              className="alert-banner info"
+              style={{ marginBottom: 0, background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0' }}
+            >
+              <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1, color: '#059669' }} />
+              <div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Pending Administrator Approval</div>
+                <div>{pendingSuccess}</div>
+              </div>
+            </div>
+            <p style={{ fontSize: 13, color: '#64748b', lineHeight: 1.55 }}>
+              An administrator will review your request. You will be able to sign in once your account is approved and activated.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setPendingSuccess('')
+                setMode('login')
+                setError('')
+              }}
+            >
+              Back to Sign In
+            </button>
           </div>
-        )}
+        ) : (
+          <>
+            {error && (
+              <div className="alert-banner error" style={{ marginBottom: 14 }}>
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                <span>{error}</span>
+              </div>
+            )}
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
-          {mode === 'register' && (
-            <>
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
+              {mode === 'register' && (
+                <>
+                  <FormInput
+                    label="Full Name"
+                    name="full_name"
+                    value={form.full_name}
+                    onChange={handleChange}
+                    required
+                    placeholder="Your full name"
+                  />
+                  <FormInput
+                    label="Job Title"
+                    name="job_title"
+                    value={form.job_title}
+                    onChange={handleChange}
+                    placeholder="e.g. Consultant"
+                  />
+                </>
+              )}
               <FormInput
-                label="Full Name"
-                name="full_name"
-                value={form.full_name}
+                label="Email Address"
+                name="email"
+                type="email"
+                value={form.email}
                 onChange={handleChange}
                 required
-                placeholder="Your full name"
+                placeholder="you@company.com"
               />
               <FormInput
-                label="Job Title"
-                name="job_title"
-                value={form.job_title}
+                label="Password"
+                name="password"
+                type="password"
+                value={form.password}
                 onChange={handleChange}
-                placeholder="e.g. Consultant"
+                required
+                placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter password'}
               />
-            </>
-          )}
-          <FormInput
-            label="Email Address"
-            name="email"
-            type="email"
-            value={form.email}
-            onChange={handleChange}
-            required
-            placeholder="you@company.com"
-          />
-          <FormInput
-            label="Password"
-            name="password"
-            type="password"
-            value={form.password}
-            onChange={handleChange}
-            required
-            placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter password'}
-          />
-          <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
-            {submitting
-              ? 'Please wait...'
-              : mode === 'login'
-              ? 'Sign In'
-              : 'Create Account'}
-          </button>
-        </form>
+              {mode === 'register' && (
+                <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.45 }}>
+                  New registrations are created as <strong>Employee</strong> accounts and require administrator approval before signing in.
+                </div>
+              )}
+              <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
+                {submitting
+                  ? 'Please wait...'
+                  : mode === 'login'
+                  ? 'Sign In'
+                  : 'Create Account'}
+              </button>
+            </form>
 
-        {registrationEnabled && (
-          <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
-            {mode === 'login' ? (
-              <>
-                Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setMode('register'); setError('') }}
-                  style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Register
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => { setMode('login'); setError('') }}
-                  style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
-                >
-                  Sign In
-                </button>
-              </>
+            {registrationEnabled && (
+              <div style={{ marginTop: 18, textAlign: 'center', fontSize: 13, color: '#64748b' }}>
+                {mode === 'login' ? (
+                  <>
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => { setMode('register'); setError('') }}
+                      style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Register
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => { setMode('login'); setError('') }}
+                      style={{ border: 'none', background: 'none', color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Sign In
+                    </button>
+                  </>
+                )}
+              </div>
             )}
-          </div>
-        )}
 
-        {!authRequired && (
-          <div style={{ marginTop: 16, textAlign: 'center' }}>
-            <Link to="/" className="btn btn-ghost btn-sm">
-              <ArrowLeft size={14} />
-              Return to Dashboard
-            </Link>
-          </div>
+            {!authRequired && (
+              <div style={{ marginTop: 16, textAlign: 'center' }}>
+                <Link to="/" className="btn btn-ghost btn-sm">
+                  <ArrowLeft size={14} />
+                  Return to Dashboard
+                </Link>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -150,6 +150,12 @@ def get_dashboard_data(db: Session, current_user: User) -> DashboardResponse:
     )
     upcoming_activities = [serialize_activity(a) for a in upcoming_rows]
 
+    pending_registrations = (
+        db.query(func.count(User.id)).filter(User.status == "pending").scalar() or 0
+        if admin_view
+        else 0
+    )
+
     return DashboardResponse(
         stats=DashboardStats(
             total_businesses=total_businesses,
@@ -160,6 +166,7 @@ def get_dashboard_data(db: Session, current_user: User) -> DashboardResponse:
             pending_activities=pending_activities,
             total_pipeline_value=total_pipeline_value,
             won_value=won_value,
+            pending_registrations=pending_registrations,
         ),
         lead_status_distribution=lead_status_distribution,
         business_sector_distribution=business_sector_distribution,
