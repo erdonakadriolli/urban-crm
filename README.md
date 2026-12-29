@@ -13,7 +13,7 @@ Urban CRM delivers the core operational workflows of a business relationship pla
 - **Contacts**: Full CRUD directory linked to businesses, search by name/email/phone, business and contact-type filters, and contact profile views.
 - **Leads**: Full opportunity tracking across 7 stages (`New`, `Contacted`, `Qualified`, `Proposal Sent`, `Negotiation`, `Won`, `Lost`), priority badges, inline stage transitions, source/priority/status/business filters, and lead detail pages.
 - **Activities**: Communication and follow-up tracker (`Phone Call`, `Email`, `Meeting`, `Follow-up`, `General Note`), linkable to businesses, contacts, and leads, with upcoming filter and one-click completion.
-- **Settings & Authentication**: Live backend/database health indicator, team user management with salted `bcrypt` password hashing, optional JWT enforcement (`AUTH_REQUIRED`), and a clearly separated roadmap for future modules.
+- **Settings, Authentication & Approval Workflow**: Live backend/database health indicator, mandatory-by-default JWT authentication, salted `bcrypt` password hashing, public self-registration with **pending administrator approval**, Role-Based Access Control (`admin` vs `employee`), self-service profile & password updates, and a clearly separated roadmap for future modules.
 
 ### Modular Architecture (Prepared for Future Phases)
 
@@ -42,7 +42,8 @@ urban-crm/
 │   │   ├── env.py
 │   │   ├── script.py.mako
 │   │   └── versions/
-│   │       └── 0001_initial_schema.py
+│   │       ├── 0001_initial_schema.py
+│   │       └── 0002_add_user_approval_fields.py
 │   ├── routers/                  # REST API route modules
 │   │   ├── auth.py
 │   │   ├── users.py
@@ -202,8 +203,8 @@ Interactive OpenAPI documentation is automatically served by FastAPI:
 | **Contacts** | `GET /api/contacts`, `GET /api/contacts/{id}`, `POST /api/contacts`, `PUT /api/contacts/{id}`, `DELETE /api/contacts/{id}` |
 | **Leads** | `GET /api/leads`, `GET /api/leads/{id}`, `POST /api/leads`, `PUT /api/leads/{id}`, `DELETE /api/leads/{id}` |
 | **Activities** | `GET /api/activities`, `GET /api/activities/{id}`, `POST /api/activities`, `PUT /api/activities/{id}`, `DELETE /api/activities/{id}` |
-| **Users** | `GET /api/users`, `GET /api/users/{id}`, `POST /api/users`, `PUT /api/users/{id}`, `DELETE /api/users/{id}` |
-| **Auth** | `GET /api/auth/config`, `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/me` |
+| **Users (Admin)** | `GET /api/users`, `GET /api/users/admin/list`, `GET /api/users/pending`, `GET /api/users/{id}`, `POST /api/users`, `PUT /api/users/{id}`, `DELETE /api/users/{id}`, `POST /api/users/{id}/approve`, `POST /api/users/{id}/reject`, `POST /api/users/{id}/suspend`, `POST /api/users/{id}/activate` |
+| **Auth** | `GET /api/auth/config`, `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/me`, `PUT /api/auth/me`, `POST /api/auth/change-password` |
 
 List endpoints support `search`, entity-specific filters, `sort_by`, `sort_order`, `page`, and `page_size`.
 
@@ -226,14 +227,19 @@ npm run build
 
 ---
 
-## 10. Authentication, Registration & Roles
+## 10. Authentication, Registration Approval & Roles
 
 Authentication is **enabled by default** (`AUTH_REQUIRED=true`) and **always enforced when `APP_ENV=production`** (even if `AUTH_REQUIRED=false` is set accidentally).
 
 - **Protected frontend routes**: `/`, `/dashboard`, `/businesses`, `/contacts`, `/leads`, `/activities`, and `/settings` redirect unauthenticated visitors to `/login` (preserving the requested URL for redirect back after sign-in).
 - **Protected backend endpoints**: All CRM, dashboard, metadata, and user endpoints reject missing, malformed, invalid, or expired JWT Bearer tokens with `401 Unauthorized`.
 - **Public endpoints**: `/`, `/api/health`, `/api/auth/config`, `/api/auth/login`, and (when `ALLOW_PUBLIC_REGISTRATION=true`) `/api/auth/register`.
-- **Registration (`/register` / `/signup`)**: Uses a dedicated `RegisterRequest` schema that does not accept role or status fields; self-registered users always receive the least-privileged `employee` role, passwords are hashed with salted `bcrypt`, and duplicate emails are rejected (`409 Conflict`).
-- **Roles & permissions**:
-  - `admin`: Full CRM access plus administrative user management (`/api/users/admin/list`, `POST/PUT/DELETE /api/users`, and `/settings` Team Users management). Safeguards prevent deleting or demoting the last active administrator.
-  - `manager` / `employee`: Access to permitted CRM modules and team assignment dropdowns (`GET /api/users`). Cannot access admin-only user management endpoints (`403 Forbidden`).
+- **Registration & Admin Approval (`/register` / `/signup`)**:
+  - Uses a dedicated `RegisterRequest` schema that ignores `role`, `status`, `is_active`, and approval fields.
+  - Self-registered accounts are created with `role="employee"`, `status="pending"`, `is_active=False`, salted `bcrypt` password hashing, and duplicate email protection (`409 Conflict`).
+  - No JWT token or session is issued until an administrator approves the account (`POST /api/users/{id}/approve`).
+  - Account statuses: `pending`, `active`, `rejected`, `suspended`. Only `active` accounts with `is_active=True` can log in or use existing JWT tokens (suspending an account invalidates active tokens immediately).
+  - Admin-created accounts start as `active` and default to `must_change_password=True` so users are prompted to update their initial password on first login.
+- **Roles & permissions (enforced on the backend)**:
+  - `admin`: Full CRM CRUD, assign leads/activities to any user, view full dashboard stats & pending registration banner, and manage users/approvals (safeguards prevent self-deletion/suspension or removing/demoting the last active administrator).
+  - `employee` (and any non-admin role): Scoped dashboard stats for their own assigned work; view/create/update businesses and contacts (no delete: `403`); view/create/update only their own assigned leads (no reassign: `403`, no delete: `403`, other users' leads return `404`); view/create/update/complete/delete only their own activities (`404` for others); no access to `/api/users` management or approval endpoints (`403`); Settings limited to **My Profile** and **Change Password**.
